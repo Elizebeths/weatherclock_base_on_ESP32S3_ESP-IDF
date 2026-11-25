@@ -1,25 +1,10 @@
-/**
- ******************************************************************************
- * @file    display_cfg.h
- * @brief   显示模块编译期配置：几何、面板偏移、条带/填充缓冲、脏区表容量
- *
- * @note    分层位置：Config/（编译期配置）。**零依赖、零包含**——
- *          不引用任何 Ports/ 头文件，因此 L1（Devices/display）可以只依赖
- *          本文件取得几何，而不再经 board.h 被拖入引脚/GPIO 层
- *          （旧链路 lcd_types.h → board.h → gpio/gpio_port.h 已被切断）。
- *
- * @note    本文件是显示几何与缓冲尺寸的**唯一事实来源**：
- *          换屏（改分辨率/控制器的显存偏移）只改这里。
- ******************************************************************************
- */
-
 #ifndef DISPLAY_CFG_H
 #define DISPLAY_CFG_H
 
 /* ==========================================================================
  * 一、屏幕几何（像素）
  * ========================================================================== */
-#define DISPLAY_WIDTH  240U /**< 可见区宽度 */
+#define DISPLAY_WIDTH 240U  /**< 可见区宽度 */
 #define DISPLAY_HEIGHT 320U /**< 可见区高度 */
 
 /**
@@ -77,8 +62,6 @@ typedef char display_cfg_strip_nonzero[(DISPLAY_STRIP_LINES > 0U) ? 1 : -1];
 typedef char display_cfg_fill_nonzero[(DISPLAY_FILL_LINES > 0U) ? 1 : -1];
 typedef char display_cfg_dirty_nonzero[(DISPLAY_DIRTY_MAX > 0U) ? 1 : -1];
 /** 单块 DMA 提交上限（HAL SPI DMA 的 Size 为 uint16_t） */
-typedef char display_cfg_dma_block_fits_u16[(DISPLAY_WIDTH * DISPLAY_BPP <= 65535U)
-                                                ? 1
-                                                : -1];
+typedef char display_cfg_dma_block_fits_u16[(DISPLAY_WIDTH * DISPLAY_BPP <= 65535U) ? 1 : -1];
 
 #endif /* DISPLAY_CFG_H */

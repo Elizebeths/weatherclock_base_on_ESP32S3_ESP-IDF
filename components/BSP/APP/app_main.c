@@ -48,8 +48,6 @@ static void ui_task(void *arg)
 static void sensor_task(void *arg)
 {
     app_sensor_init();
-    /* 自检是否执行由传感器模块的编译配置决定。 */
-    app_sensor_selftest();
     TickType_t last_wake = xTaskGetTickCount();
     for (;;)
     {

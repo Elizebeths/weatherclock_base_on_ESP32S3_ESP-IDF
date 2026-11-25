@@ -220,15 +220,10 @@ void app_display_init(void)
         return;
     }
 
-#if (APP_LCD_ENABLE_SELFTEST)
-    /* 自检模式：呈现自检图案并保持不变（不置 s_ready，poll 因此不接管画面） */
-    app_display_selftest();
-#else
     /* 常规模式：首帧整屏标脏并立即冲刷，画面稳定后才开背光 */
     s_ready = true;
     (void)lcd_invalidate_screen();
     (void)lcd_refresh_flush();
-#endif
 
     lcd_bl_on();
     s_last_poll_indoor_ms = port_time_ms();

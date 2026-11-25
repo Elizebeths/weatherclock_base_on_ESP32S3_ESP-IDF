@@ -77,7 +77,7 @@
  */
 #define APP_DHT20_CRC_ENABLE 1
 
-/** 温湿度采样周期(ms)：正常运行时两次采样之间的间隔（自检路径不使用） */
+/** 温湿度采样周期(ms)：正常运行时两次采样之间的间隔 */
 #define APP_SENSOR_PERIOD_MS 10000U
 
 #define APP_NET_PERIOD_MS 30000U
@@ -92,27 +92,8 @@
 #define APP_SENSOR_STACK_BYTES 3072U
 #define APP_NET_STACK_BYTES 6144U
 
-
-/**
- * 是否启用传感器上电自检（语义与 APP_LCD_ENABLE_SELFTEST 一致）：
- * 扫描总线确认 0x38 在线 → 读取一次温湿度 → 分级日志输出；置 0 时为空实现。
- */
-#define APP_SENSOR_ENABLE_SELFTEST 1
-
-/* ==========================================================================
- * 三、日志与调试
- * ========================================================================== */
-
-/* 日志统一使用 ESP_LOG；默认级别与编译期上限由 ESP-IDF
- * sdkconfig 中的 CONFIG_LOG_DEFAULT_LEVEL / CONFIG_LOG_MAXIMUM_LEVEL 配置。 */
-
 /** 是否启用 CPU 周期计数（保留历史宏名；关闭后 port_cycles 返回 0） */
 #define APP_PORT_DWT_ENABLE 1
-
-/** 是否启用显示上电自检（PH1 的 app_display_selftest.c 用；产品版置 0）
- *  0 = 正常显示业务 UI（app_display_render 接管画面）
- *  1 = 上电自检图案，业务 UI 不接管 */
-#define APP_LCD_ENABLE_SELFTEST 0
 
 /* ==========================================================================
  * 四、GPIO 中断

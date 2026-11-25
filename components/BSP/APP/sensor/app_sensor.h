@@ -1,7 +1,7 @@
 /**
  ******************************************************************************
  * @file    app_sensor.h
- * @brief   L3 传感器业务接口（初始化编排 / 周期采集 / 上电自检）
+ * @brief   L3 传感器业务接口（初始化编排 / 周期采集）
  *
  * @note    分层位置：L3（App/sensor）。经 L1 的 sensor.h 统一抽象访问器件，
  *          不出现 HAL / STM32 符号，也不直接触碰 i2c_port ——
@@ -37,16 +37,10 @@ void app_sensor_init(void);
  */
 bool app_sensor_poll(sensor_sample_t *out);
 
-/**
- * @brief 上电自检：扫描总线 → 探测 0x38 → 初始化 → 读一次并输出日志
- * @note  由 APP_SENSOR_ENABLE_SELFTEST 条件编译；关闭时为空实现。
- */
-void app_sensor_selftest(void);
-
 /** @brief 传感器当前是否已初始化成功（供显示/业务层决定是否展示温湿度） */
 bool app_sensor_ready(void);
 
-/** @brief 把采样值打印成一行日志（如 "T=26.5 C, RH=51.2 %"），供自检与周期采集共用 */
+/** @brief 把周期采样值打印成一行日志（如 "T=26.5 C, RH=51.2 %"） */
 void app_sensor_log_sample(const sensor_sample_t *sample);
 
 #ifdef __cplusplus
