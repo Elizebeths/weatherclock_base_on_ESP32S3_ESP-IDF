@@ -1,290 +1,222 @@
-/**
- ******************************************************************************
- * @file    app_display.c
- * @brief   L3 显示业务实现：三段式布局（顶栏 / 主内容 / 导航栏）+ 局部刷新
- *
- * @note    数据流：app_display → display/lcd.h（dev / refresh / canvas /
- *          draw / text）→ panel_st7789 → lcd_port → spi_port → HAL。
- *          本层不含任何硬件符号。
- *
- * @note    刷新策略（与旧实现的根本差别）：
- *          1) **不再手工清屏**：重绘回调总是先在条带内铺底色再画内容，
- *             底色覆盖旧内容，因此不存在残影，也不需要「首帧标志位」；
- *          2) **只重绘脏区**：内容变化时用 lcd_invalidate() 标出精确矩形，
- *             调度器只在那些区域上回调本文件的重绘函数；
- *          3) **按需绘制**：重绘回调对每个布局元素先判断是否与 area 相交，
- *             不相交则完全跳过，代价与脏区面积成正比而非与整屏成正比。
- ******************************************************************************
- */
-
 #include "display/app_display.h"
+#include "display/lcd_dev.h"
+#include "display/lvgl_display.h"
+#include "lvgl.h"
 
-#include "app_config.h"
-#include "common/port.h"
-#include "display/lcd.h"
-#include "net/app_net.h"
-#include "sensor/sensor.h"
+#include <stdio.h>
+#include <string.h>
 
-/* ==========================================================================
- * 布局（像素坐标；字体 16x32）
- * ========================================================================== */
+static lv_obj_t *s_time_label;
+static lv_obj_t *s_indoor_temp_label;
+static lv_obj_t *s_indoor_humi_label;
+static lv_obj_t *s_outdoor_temp_label;
+static lv_obj_t *s_outdoor_humi_label;
+static lv_obj_t *s_status_label;
 
-#define UI_TOP_Y 0U    /**< 顶栏起点 */
-#define UI_TOP_H 32U   /**< 顶栏高度 */
-#define UI_MAIN_Y 32U  /**< 主内容区起点 */
-#define UI_MAIN_H 256U /**< 主内容区高度（32 .. 287） */
-#define UI_NAV_Y 288U  /**< 导航栏起点 */
-#define UI_NAV_H 32U   /**< 导航栏高度 */
-
-#define UI_PITCH 40U /**< 行间距（32 字高 + 8 留白） */
-
-/**
- * 布局完整性（编译期）：三段区域必须**恰好首尾相接铺满整屏**。
- * 重绘回调是按区域调用的，条带缓冲会被复用；只要有一段区域没被铺底色，
- * 该区域就会残留上一条带/上次刷新的内容，表现为「花屏背景」。
- * 这三条断言把该约束从「注释里的约定」提升为编译期强制。
- */
-APP_STATIC_ASSERT((UI_TOP_Y + UI_TOP_H) == UI_MAIN_Y, disp_band_top);
-APP_STATIC_ASSERT((UI_MAIN_Y + UI_MAIN_H) == UI_NAV_Y, disp_band_middle);
-APP_STATIC_ASSERT((UI_NAV_Y + UI_NAV_H) == LCD_HEIGHT, disp_band_bottom);
-
-#define UI_BG LCD_COLOR_BLACK
-#define UI_TOP_BG LCD_COLOR_GREEN
-#define UI_TEXT LCD_COLOR_MILK
-#define UI_ACCENT LCD_COLOR_YELLOW
-
-/* 动态行：只在这些行内容变化时才标脏 */
-#define UI_LINE_TITLE_Y UI_MAIN_Y                         /**< y=32  标题 */
-#define UI_LINE_INDOORTEMP_Y (UI_MAIN_Y + UI_PITCH)       /**< y=72  室内温度 */
-#define UI_LINE_INDOORHUMI_Y (UI_MAIN_Y + 2U * UI_PITCH)  /**< y=112 室内湿度 */
-#define UI_LINE_TICK_Y (UI_MAIN_Y + 3U * UI_PITCH)        /**< y=152 计数 */
-#define UI_LINE_OUTDOORTEMP_Y (UI_MAIN_Y + 4U * UI_PITCH) /**< y=192 室外温度 */
-#define UI_LINE_OUTDOORHUMI_Y (UI_MAIN_Y + 5U * UI_PITCH) /**< y=232 室外湿度 */
-
-#define UI_TEXT_X 0 /**< 文本左端 */
-
-/* ==========================================================================
- * 私有状态
- * ========================================================================== */
-
-static const lcd_font_t *const s_font = &LCD_FONT_ASCII16X32;
-
-static bool s_ready = false;
-static uint32_t s_last_poll_indoor_ms = 0U;
-static uint32_t s_last_poll_outdoor_ms = 0U;
-
-/* 最新室内采样值（仅值变化时才标脏，避免无谓刷新） */
-static int32_t s_shown_temp_indoor_x10 = 0;   /**< 0.1 ℃ */
-static uint32_t s_shown_humi_indoor_x10 = 0U; /**< 0.1 %RH */
-static bool s_shown_valid_indoor = false;
-
-/* 最新室外采样值（仅值变化时才标脏，避免无谓刷新） */
-static int32_t s_shown_temp_outdoor_x10 = 0;   /**< 0.1 ℃ */
-static uint32_t s_shown_humi_outdoor_x10 = 0U; /**< 0.1 %RH */
-
-static bool s_shown_valid_outdoor = false;
-static bool s_clock_valid = false;
-static struct tm s_clock;
-
-/* ==========================================================================
- * 绘制辅助
- * ========================================================================== */
-
-/** @brief 判断给定屏幕矩形是否与本次重绘区域相交 */
-static bool app_display_owns_(const lcd_rect_t *area, int32_t x, int32_t y, uint16_t w, uint16_t h)
+/* 内容不变时不更新，减少格式设置和重绘。 */
+static void set_text_if_changed(lv_obj_t *label, const char *text)
 {
-    if ((x < 0) || (y < 0))
+    if (strcmp(lv_label_get_text(label), text) != 0)
     {
-        return true; /* 负坐标元素一律绘制，由画布裁剪 */
-    }
-    const lcd_rect_t box = lcd_rect_make((uint16_t)x, (uint16_t)y, w, h);
-    lcd_rect_t vis;
-    return lcd_rect_intersect(area, &box, &vis);
-}
-
-/** @brief 按需绘制一行文本（与 area 无交集则跳过） */
-static void app_display_text_(const lcd_rect_t *area, lcd_canvas_t *c, int32_t x, int32_t y, const char *s, const lcd_text_style_t *style)
-{
-    const uint16_t w = lcd_text_measure(s_font, s);
-    if (app_display_owns_(area, x, y, w, lcd_text_glyph_h(s_font)))
-    {
-        lcd_text_string(c, s_font, x, y, s, style);
+        lv_label_set_text(label, text);
     }
 }
-
-/* ==========================================================================
- * 屏幕重绘回调（由刷新调度器在脏区上调用）
- * ========================================================================== */
-
-static void app_display_render(const lcd_rect_t *area, lcd_canvas_t *canvas)
-{
-    const lcd_text_style_t on_top = lcd_text_style_opaque(UI_TEXT, UI_TOP_BG);
-    const lcd_text_style_t on_bg = lcd_text_style_opaque(UI_TEXT, UI_BG);
-    const lcd_text_style_t on_bg_accent = lcd_text_style_opaque(UI_ACCENT, UI_BG);
-    const lcd_text_style_t indoortemp_val =
-        lcd_text_style_opaque(LCD_COLOR_BLOOD, UI_BG); // 指定气温值的字体颜色为红，背景为黑。后续可以添加温度过高或者过低时变色，以及做异常值遗弃
-    const lcd_text_style_t indoorhumi_val = lcd_text_style_opaque(LCD_COLOR_AZURE, UI_BG);
-    const lcd_text_style_t tick_val = lcd_text_style_opaque(UI_ACCENT, UI_BG);
-    const lcd_text_style_t outdoortemp_val = lcd_text_style_opaque(LCD_COLOR_BLOOD, UI_BG);
-    const lcd_text_style_t outdoorhumi_val = lcd_text_style_opaque(LCD_COLOR_AZURE, UI_BG);
-
-    /* ---- 顶栏 ---- */
-    if (app_display_owns_(area, 0, (int32_t)UI_TOP_Y, LCD_WIDTH, UI_TOP_H))
-    {
-        lcd_draw_box(canvas, 0, (int32_t)UI_TOP_Y, LCD_WIDTH, UI_TOP_H, UI_TOP_BG);
-        app_display_text_(area, canvas, 8, (int32_t)UI_TOP_Y, "Weather Clock", &on_top);
-    }
-
-    /* ---- 主内容区 ---- */
-    if (app_display_owns_(area, 0, (int32_t)UI_MAIN_Y, LCD_WIDTH, UI_MAIN_H))
-    {
-        lcd_draw_box(canvas, 0, (int32_t)UI_MAIN_Y, LCD_WIDTH, UI_MAIN_H, UI_BG);
-    }
-
-    app_display_text_(area, canvas, UI_TEXT_X, (int32_t)UI_LINE_TITLE_Y, "SMART WEATHER", &on_bg_accent);
-
-    /* 室内温湿度：有有效采样时显示定点数值（无浮点依赖），否则显示占位 */
-    if (s_shown_valid_indoor)
-    {
-        app_display_text_(area, canvas, UI_TEXT_X, (int32_t)UI_LINE_INDOORTEMP_Y, "RoomTemp", &on_bg);
-        lcd_text_fixed(canvas, s_font, UI_TEXT_X + 8 * 16, (int32_t)UI_LINE_INDOORTEMP_Y, s_shown_temp_indoor_x10, 1U, 3U, ' ', &indoortemp_val);
-        app_display_text_(area, canvas, UI_TEXT_X + 14 * 16, (int32_t)UI_LINE_INDOORTEMP_Y, "C", &on_bg);
-
-        app_display_text_(area, canvas, UI_TEXT_X, (int32_t)UI_LINE_INDOORHUMI_Y, "RoomHumi", &on_bg);
-        lcd_text_fixed(canvas, s_font, UI_TEXT_X + 8 * 16, (int32_t)UI_LINE_INDOORHUMI_Y, s_shown_humi_indoor_x10, 1U, 3U, ' ', &indoorhumi_val);
-        app_display_text_(area, canvas, UI_TEXT_X + 14 * 16, (int32_t)UI_LINE_INDOORHUMI_Y, "%", &on_bg);
-    }
-    else
-    {
-        app_display_text_(area, canvas, UI_TEXT_X, (int32_t)UI_LINE_INDOORTEMP_Y, "RoomTemp  --.- C", &on_bg);
-        app_display_text_(area, canvas, UI_TEXT_X, (int32_t)UI_LINE_INDOORHUMI_Y, "RoomHumi  --.- %", &on_bg);
-    }
-
-    /* 时间由显示任务按校时基准和单调时钟计算，未校时显示占位。 */
-    app_display_text_(area, canvas, UI_TEXT_X, (int32_t)UI_LINE_TICK_Y, "Time:", &on_bg);
-    if (s_clock_valid)
-    {
-        lcd_text_u32(canvas, s_font, UI_TEXT_X + 5 * 16, (int32_t)UI_LINE_TICK_Y, s_clock.tm_hour, 2U, '0', &tick_val);
-        app_display_text_(area, canvas, UI_TEXT_X + 7 * 16, (int32_t)UI_LINE_TICK_Y, ":", &on_bg);
-        lcd_text_u32(canvas, s_font, UI_TEXT_X + 8 * 16, (int32_t)UI_LINE_TICK_Y, s_clock.tm_min, 2U, '0', &tick_val);
-        app_display_text_(area, canvas, UI_TEXT_X + 10 * 16, (int32_t)UI_LINE_TICK_Y, ":", &on_bg);
-        lcd_text_u32(canvas, s_font, UI_TEXT_X + 11 * 16, (int32_t)UI_LINE_TICK_Y, s_clock.tm_sec, 2U, '0', &tick_val);
-    }
-    else
-    {
-        app_display_text_(area, canvas, UI_TEXT_X + 5 * 16, (int32_t)UI_LINE_TICK_Y, "--:--:--", &tick_val);
-    }
-
-    /* 室外温湿度：有有效采样时显示定点数值（无浮点依赖），否则显示占位 */
-    if (s_shown_valid_outdoor)
-    {
-        app_display_text_(area, canvas, UI_TEXT_X, (int32_t)UI_LINE_OUTDOORTEMP_Y, "ExitTemp", &on_bg);
-        lcd_text_fixed(canvas, s_font, UI_TEXT_X + 8 * 16, (int32_t)UI_LINE_OUTDOORTEMP_Y, s_shown_temp_outdoor_x10, 1U, 3U, ' ', &outdoortemp_val);
-        app_display_text_(area, canvas, UI_TEXT_X + 14 * 16, (int32_t)UI_LINE_OUTDOORTEMP_Y, "C", &on_bg);
-
-        app_display_text_(area, canvas, UI_TEXT_X, (int32_t)UI_LINE_OUTDOORHUMI_Y, "ExitHumi", &on_bg);
-        lcd_text_fixed(canvas, s_font, UI_TEXT_X + 8 * 16, (int32_t)UI_LINE_OUTDOORHUMI_Y, s_shown_humi_outdoor_x10, 1U, 3U, ' ', &outdoorhumi_val);
-        app_display_text_(area, canvas, UI_TEXT_X + 14 * 16, (int32_t)UI_LINE_OUTDOORHUMI_Y, "%", &on_bg);
-    }
-    else
-    {
-        app_display_text_(area, canvas, UI_TEXT_X, (int32_t)UI_LINE_OUTDOORTEMP_Y, "ExitTemp  --.- C", &on_bg);
-        app_display_text_(area, canvas, UI_TEXT_X, (int32_t)UI_LINE_OUTDOORHUMI_Y, "ExitHumi  --.- %", &on_bg);
-    }
-
-    /* ---- 导航栏 ---- */
-    if (app_display_owns_(area, 0, (int32_t)UI_NAV_Y, LCD_WIDTH, UI_NAV_H))
-    {
-        lcd_draw_box(canvas, 0, (int32_t)UI_NAV_Y, LCD_WIDTH, UI_NAV_H, UI_BG);
-        app_display_text_(area, canvas, 0, (int32_t)UI_NAV_Y, "Desigend by xzb", &on_bg);
-    }
-}
-
-/* ==========================================================================
- * 对外接口
- * ========================================================================== */
 
 void app_display_init(void)
 {
-    s_ready = false;
+    if (s_time_label != NULL)   return;
 
-    const lcd_err_t err = lcd_dev_init();
-    if (err != LCD_OK)
-    {
-        return;
-    }
+    lvgl_display_init();
+    ui_init();
 
-    const lcd_err_t rerr = lcd_refresh_init(app_display_render);
-    if (rerr != LCD_OK)
-    {
-        return;
-    }
-
-#if (APP_LCD_ENABLE_SELFTEST)
-    /* 自检模式：呈现自检图案并保持不变（不置 s_ready，poll 因此不接管画面） */
-    app_display_selftest();
-#else
-    /* 常规模式：首帧整屏标脏并立即冲刷，画面稳定后才开背光 */
-    s_ready = true;
-    (void)lcd_invalidate_screen();
-    (void)lcd_refresh_flush();
-#endif
-
+    /* 首帧上屏后点亮背光。 */
+    lv_refr_now(NULL);
     lcd_bl_on();
-    s_last_poll_indoor_ms = port_time_ms();
-}
-
-/* 所有状态和 LCD 操作仅在显示任务内访问。 */
-static void app_display_invalidate_line(uint16_t y)
-{
-    const lcd_rect_t line = lcd_rect_make(0U, y, LCD_WIDTH, 32U);
-    (void)lcd_invalidate(&line);
 }
 
 void app_display_poll(const sensor_sample_t *indoor, const app_net_sample_t *outdoor, const struct tm *clock)
 {
-    if (!s_ready)
+    if (s_time_label == NULL)
         return;
 
-    const uint32_t now = port_time_ms();
-    if (clock != NULL && (!s_clock_valid || clock->tm_hour != s_clock.tm_hour || clock->tm_min != s_clock.tm_min || clock->tm_sec != s_clock.tm_sec))
+    char text[96];
+
+    if (clock != NULL)
     {
-        s_clock = *clock;
-        s_clock_valid = true;
-        app_display_invalidate_line(UI_LINE_TICK_Y);
+        snprintf(text, sizeof(text), "%02d:%02d", clock->tm_hour, clock->tm_min);
+        set_text_if_changed(s_time_label, text);
     }
 
-    if (indoor != NULL && (uint32_t)(now - s_last_poll_indoor_ms) >= APP_DISPLAY_PERIOD_INDOOR_MS)
+    if (sensor_sample_valid(indoor))
     {
-        s_last_poll_indoor_ms = now;
-        if (!s_shown_valid_indoor || indoor->temp_c_x10 != s_shown_temp_indoor_x10)
-        {
-            s_shown_temp_indoor_x10 = indoor->temp_c_x10;
-            app_display_invalidate_line(UI_LINE_INDOORTEMP_Y);
-        }
-        if (!s_shown_valid_indoor || indoor->humi_rh_x10 != s_shown_humi_indoor_x10)
-        {
-            s_shown_humi_indoor_x10 = indoor->humi_rh_x10;
-            app_display_invalidate_line(UI_LINE_INDOORHUMI_Y);
-        }
-        s_shown_valid_indoor = true;
+        const long temp = (long)indoor->temp_c_x10;
+        const long magnitude = temp < 0 ? -temp : temp;
+        const unsigned long humi = (unsigned long)indoor->humi_rh_x10;
+
+        /* 整数格式化保留一位小数，也正确处理 -0.5 C。 */
+        snprintf(text, sizeof(text), "%s%ld.%ld",
+                 temp < 0 ? "-" : "", magnitude / 10, magnitude % 10);
+        set_text_if_changed(s_indoor_temp_label, text);
+        snprintf(text, sizeof(text), "%lu.%lu", humi / 10, humi % 10);
+        set_text_if_changed(s_indoor_humi_label, text);
     }
 
-    if (outdoor != NULL && (uint32_t)(now - s_last_poll_outdoor_ms) >= APP_DISPLAY_PERIOD_OUTDOOR_MS)
+    if (outdoor != NULL)
     {
-        s_last_poll_outdoor_ms = now;
-        if (!s_shown_valid_outdoor || outdoor->temp_c * 10 != s_shown_temp_outdoor_x10)
-        {
-            s_shown_temp_outdoor_x10 = outdoor->temp_c * 10;
-            app_display_invalidate_line(UI_LINE_OUTDOORTEMP_Y);
-        }
-        if (!s_shown_valid_outdoor || outdoor->humi_rh * 10 != s_shown_humi_outdoor_x10)
-        {
-            s_shown_humi_outdoor_x10 = outdoor->humi_rh * 10;
-            app_display_invalidate_line(UI_LINE_OUTDOORHUMI_Y);
-        }
-        s_shown_valid_outdoor = true;
+        snprintf(text, sizeof(text), "%d", outdoor->temp_c);
+        set_text_if_changed(s_outdoor_temp_label, text);
+        snprintf(text, sizeof(text), "%u", (unsigned int)outdoor->humi_rh);
+        set_text_if_changed(s_outdoor_humi_label, text);
     }
 
-    lcd_refresh_poll();
+    if (sensor_sample_valid(indoor) || outdoor != NULL)
+        set_text_if_changed(s_status_label, "Live readings - Auto update");
+
+    lv_timer_handler();
+}
+
+
+/*
+ * 创建统一样式的文本标签，返回对象指针以便后续更新内容。
+ * parent 为父容器；x、y 为相对父容器内容区的像素坐标；width 为标签宽度。
+ * font、color、align 分别指定字体、文字颜色和标签内部的文字对齐方式。
+ */
+static lv_obj_t* precision_label(lv_obj_t* parent, const char* text, int x, int y, int width, const lv_font_t* font, lv_color_t color, lv_text_align_t align)
+{
+    /* 标签归父容器管理；超出宽度的文字直接裁剪，不滚动显示。 */
+    lv_obj_t* label = lv_label_create(parent);
+    lv_label_set_text(label, text);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
+    lv_obj_set_pos(label, x, y);
+    lv_obj_set_width(label, width);
+    /* 样式选择器 0 表示主部件的默认状态。 */
+    lv_obj_set_style_text_font(label, font, 0);
+    lv_obj_set_style_text_color(label, color, 0);
+    lv_obj_set_style_text_align(label, align, 0);
+    return label;
+}
+
+/* 采集由独立任务定时执行，按钮仅提示自动刷新方式。 */
+static void precision_refresh_cb(lv_event_t* e)
+{
+    lv_obj_t* status = (lv_obj_t*)lv_event_get_user_data(e);
+    lv_label_set_text(status, "Readings update automatically");
+}
+
+/* 构建新版温湿度界面，时间及读数由 app_display_poll() 更新。 */
+void ui_init(void)
+{
+    /* 界面配色：背景、正文、次要文字、分隔线和按钮背景。 */
+    const lv_color_t bg = lv_color_hex(0xF9FAFB);
+    const lv_color_t ink = lv_color_hex(0x252A30);
+    const lv_color_t muted = lv_color_hex(0x59616B);
+    const lv_color_t line = lv_color_hex(0xD8DCE1);
+    const lv_color_t dark = lv_color_hex(0x343B45);
+
+    /* 小字用于状态和说明，标题与读数使用较大字号。 */
+    const lv_font_t* small = &lv_font_montserrat_12;
+    const lv_font_t* title = &lv_font_montserrat_16;
+    const lv_font_t* value = &lv_font_montserrat_26;
+
+    /* 在当前活动屏幕上重建界面。 */
+    lv_obj_t* screen = lv_screen_active();
+
+    /* 清除原界面和主题布局，使用固定像素坐标 */
+    lv_obj_clean(screen); /* 删除屏幕上已有的所有子对象。 */
+    lv_obj_remove_style_all(screen);
+    lv_obj_set_style_bg_color(screen, bg, 0);
+    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0); /* 背景完全不透明。 */
+    lv_obj_set_scrollable(screen, false);
+
+    /* 以居中的 240×320 容器作为坐标基准，所有控件均放置在其内部。 */
+    lv_obj_t* root = lv_obj_create(screen);
+    lv_obj_remove_style_all(root);
+    lv_obj_set_size(root, 240, 320);
+    lv_obj_center(root);
+    lv_obj_set_style_bg_color(root, bg, 0);
+    lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
+    lv_obj_set_scrollable(root, false);
+
+    /* 水平分隔线：顶部、表头、两行数据、底部 */
+    const int line_y[] = {26, 107, 172, 236, 295};
+
+    for (unsigned int i = 0; i < sizeof(line_y) / sizeof(line_y[0]); i++)
+    {
+        lv_obj_t* separator = lv_obj_create(root);
+        lv_obj_remove_style_all(separator);
+
+        /* 首尾分隔线贯穿容器，其余左右留白 12 像素；表头下方线加粗加深。 */
+        bool full_width = (i == 0 || i == 4);
+        lv_obj_set_pos(separator, full_width ? 0 : 12, line_y[i]);
+        lv_obj_set_size(separator, full_width ? 240 : 216, i == 1 ? 2 : 1);
+        lv_obj_set_style_bg_color(separator, i == 1 ? ink : line, 0);
+        lv_obj_set_style_bg_opa(separator, LV_OPA_COVER, 0);
+        lv_obj_set_scrollable(separator, false);
+    }
+
+    /* 顶部状态栏：时间左，Wi-Fi、电量右 */
+    s_time_label = precision_label(root, "--:--", 12, 6, 60, small, ink, LV_TEXT_ALIGN_LEFT);
+    lv_obj_t* label_wifi = precision_label(root, LV_SYMBOL_WIFI, 151, 6, 18, small, ink, LV_TEXT_ALIGN_CENTER);
+    lv_obj_t* label_battery = precision_label(root, "--% " LV_SYMBOL_BATTERY_3, 174, 6, 54, small, ink, LV_TEXT_ALIGN_RIGHT);
+
+    /* 标题与更新时间 */
+    precision_label(root, "Climate monitor", 12, 39, 216, title, ink, LV_TEXT_ALIGN_LEFT);
+
+    s_status_label = precision_label(root, "Waiting for data", 12, 62, 216, small, muted, LV_TEXT_ALIGN_LEFT);
+
+    /* 表头：数值单位在此统一标注；\xC2\xB0 是度数符号的 UTF-8 编码。 */
+    precision_label(root,"Temp \xC2\xB0 C",68, 88, 80, small, muted, LV_TEXT_ALIGN_RIGHT);
+    precision_label(root, "RH %", 156, 88, 72, small, muted, LV_TEXT_ALIGN_RIGHT);
+
+    /* 室内数据行：名称居左，温度和相对湿度分别在各自列内右对齐。 */
+    precision_label(root, "Indoor", 12, 133, 54, small, ink, LV_TEXT_ALIGN_LEFT);
+    s_indoor_temp_label = precision_label(root, "--.-", 68, 125, 80, value, ink, LV_TEXT_ALIGN_RIGHT);
+    s_indoor_humi_label = precision_label(root, "--.-", 156, 125, 72, value, ink, LV_TEXT_ALIGN_RIGHT);
+
+    /* 室外数据行：沿用室内数据行的列宽与对齐方式。 */
+    precision_label(root, "Outdoor", 12, 197, 54, small, ink, LV_TEXT_ALIGN_LEFT);
+    s_outdoor_temp_label = precision_label(root, "--", 68, 189, 80, value, ink, LV_TEXT_ALIGN_RIGHT);
+    s_outdoor_humi_label = precision_label(root, "--", 156, 189, 72, value, ink, LV_TEXT_ALIGN_RIGHT);
+
+    /* 刷新按钮：清除主题样式后，自行设置位置、尺寸、圆角及背景色。 */
+    lv_obj_t* btn_refresh = lv_button_create(root);
+    lv_obj_remove_style_all(btn_refresh);
+    lv_obj_set_pos(btn_refresh, 12, 253);
+    lv_obj_set_size(btn_refresh, 216, 32);
+    lv_obj_set_style_radius(btn_refresh, 2, 0);
+    lv_obj_set_style_bg_color(btn_refresh, dark, 0);
+    lv_obj_set_style_bg_opa(btn_refresh, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(btn_refresh, ink, LV_STATE_PRESSED); /* 按下时加深背景。 */
+    lv_obj_set_scrollable(btn_refresh, false);
+    /* 仅处理点击事件，并将状态标签作为用户数据交给回调。 */
+    lv_obj_add_event_cb(btn_refresh, precision_refresh_cb, LV_EVENT_CLICKED, s_status_label);
+
+    /* 将刷新图标和文字合并为一个标签，并在按钮中居中。 */
+    lv_obj_t* refresh_text = lv_label_create(btn_refresh);
+    lv_label_set_text(refresh_text, LV_SYMBOL_REFRESH "  Refresh");
+    lv_obj_set_style_text_font(refresh_text, small, 0);
+    lv_obj_set_style_text_color(refresh_text, lv_color_white(), 0);
+    lv_obj_center(refresh_text);
+
+    /* 底部页面指示：仅作静态展示，当前没有绑定页面切换行为。 */
+    precision_label(root, "Climate", 48, 301, 52, small, muted, LV_TEXT_ALIGN_LEFT);
+
+    /* 第一页指示为深色长圆点，其他两页为浅色小圆点。 */
+    for (int i = 0; i < 3; i++)
+    {
+        lv_obj_t* dot = lv_obj_create(root);
+        lv_obj_remove_style_all(dot);
+        lv_obj_set_pos(dot, 108 + i * 14, 306);
+        lv_obj_set_size(dot, i == 0 ? 12 : 4, 4);
+        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(dot, i == 0 ? ink : line, 0);
+        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+        lv_obj_set_scrollable(dot, false);
+    }
+
+    precision_label(root, "1 / 3", 154, 301, 38, small, muted, LV_TEXT_ALIGN_RIGHT);
+
+    /* Wi-Fi 和电量尚未接入状态更新。 */
+    (void)label_wifi;
+    (void)label_battery;
 }
