@@ -6,9 +6,7 @@ set (srcs_dirs      APP
                     APP/net
                     
                     DEVICES/display
-                    DEVICES/display/gfx
                     DEVICES/display/panel
-                    DEVICES/display/text
                     DEVICES/sensor
                     DEVICES/net
 
