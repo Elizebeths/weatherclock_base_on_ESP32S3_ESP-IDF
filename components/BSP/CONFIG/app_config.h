@@ -2,11 +2,11 @@
 #define APP_CONFIG_H
 
 /* ==========================================================================
- * 一、显示 SPI（TFT / ST7789）
+ * 一、显示 SPI（TFT / ILI9341）
  * ========================================================================== */
 
 /** ESP32-S3 显示 SPI 目标频率（Hz） */
-#define APP_SPI_LCD_CLK_HZ 36000000U
+#define APP_SPI_LCD_CLK_HZ 10000000U
 
 /** 轮询传输超时(ms)。不使用 HAL_MAX_DELAY，避免总线异常时整机假死 */
 #define APP_SPI_LCD_TIMEOUT_MS 100U

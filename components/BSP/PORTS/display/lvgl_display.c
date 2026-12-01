@@ -8,7 +8,7 @@
 #include "lvgl.h"
 
 #include "display/lcd_dev.h"
-#include "display/panel/panel_st7789.h"
+#include "display/panel/panel_ili9341.h"
 #include "display_cfg.h"
 
 #define DRAW_BUF_LINES 20U

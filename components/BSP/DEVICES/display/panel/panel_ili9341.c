@@ -1,7 +1,7 @@
 /**
  ******************************************************************************
- * @file    panel_st7789.c
- * @brief   L1 驱动层实现：ST7789 面板（序列表初始化、窗口、同步像素提交）
+ * @file    panel_ili9341.c
+ * @brief   L1 驱动层实现：ILI9341 面板（序列表初始化、窗口、同步像素提交）
  *
  * @note    提交策略：像素流按 DISPLAY_DMA_BLOCK_MAX 分块，同步发送每块，
  *          直接检查返回值；任一块失败即停止提交。
@@ -11,14 +11,14 @@
  ******************************************************************************
  */
 
-#include "display/panel/panel_st7789.h"
+#include "display/panel/panel_ili9341.h"
 
 #include <stddef.h>
 
 #include "common/os_port.h"
 #include "common/port.h"
 #include "display/lcd_port.h"
-#include "display/panel/st7789_regs.h"
+#include "display/panel/ili9341_regs.h"
 
 /** 面板互斥锁的等待上限（毫秒）；传输超时由 lcd_port 控制。 */
 #define PANEL_TX_TIMEOUT_MS 1000U
@@ -93,15 +93,15 @@ lcd_err_t panel_start(void) {
     return LCD_ERR_STATE;
   }
 
-  /* 硬件复位：拉低 ST7789_RESET_LOW_MS → 拉高并等待稳定 */
+  /* 硬件复位：拉低 ILI9341_RESET_LOW_MS → 拉高并等待稳定 */
   lcd_port_pin_write(LCD_PIN_RST, false);
-  lcd_port_delay_ms(ST7789_RESET_LOW_MS);
+  lcd_port_delay_ms(ILI9341_RESET_LOW_MS);
   lcd_port_pin_write(LCD_PIN_RST, true);
-  lcd_port_delay_ms(ST7789_RESET_SETTLE_MS);
+  lcd_port_delay_ms(ILI9341_RESET_SETTLE_MS);
 
-  for (uint16_t i = 0U; i < ST7789_INIT_SEQ_LEN; i++) {
-    const st7789_init_step_t *const step = &ST7789_INIT_SEQ[i];
-    if (step->cmd != ST7789_SEQ_DELAY_ONLY) {
+  for (uint16_t i = 0U; i < ILI9341_INIT_SEQ_LEN; i++) {
+    const ili9341_init_step_t *const step = &ILI9341_INIT_SEQ[i];
+    if (step->cmd != ILI9341_SEQ_DELAY_ONLY) {
       if (lcd_port_cmd_dat(step->cmd, step->dat, (uint16_t)step->len) != PORT_OK) {
         return LCD_ERR_BUS;
       }
@@ -137,13 +137,13 @@ lcd_err_t panel_set_window(uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
   panel_put_u16_(&row[0], ys);
   panel_put_u16_(&row[2], ye);
 
-  if (lcd_port_cmd_dat(ST7789_CASET, col, 4U) != PORT_OK) {
+  if (lcd_port_cmd_dat(ILI9341_CASET, col, 4U) != PORT_OK) {
     return LCD_ERR_BUS;
   }
-  if (lcd_port_cmd_dat(ST7789_RASET, row, 4U) != PORT_OK) {
+  if (lcd_port_cmd_dat(ILI9341_RASET, row, 4U) != PORT_OK) {
     return LCD_ERR_BUS;
   }
-  if (lcd_port_cmd_dat(ST7789_RAMWR, NULL, 0U) != PORT_OK) {
+  if (lcd_port_cmd_dat(ILI9341_RAMWR, NULL, 0U) != PORT_OK) {
     return LCD_ERR_BUS;
   }
   return LCD_OK;

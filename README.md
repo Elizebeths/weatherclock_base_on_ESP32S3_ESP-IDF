@@ -1,13 +1,13 @@
 # ESP32-S3 Weather Clock
 
-基于 **ESP32-S3 + ESP-IDF** 的天气时钟项目，使用 ST7789 彩屏显示室内温湿度、网络天气和时间。代码按应用、设备驱动、硬件适配和配置分层，便于修改接线、替换屏幕或扩展功能。
+基于 **ESP32-S3 + ESP-IDF** 的天气时钟项目，使用 ILI9341 彩屏显示室内温湿度、网络天气和时间。代码按应用、设备驱动、硬件适配和配置分层，便于修改接线、替换屏幕或扩展功能。
 
 ## 当前功能
 
 - **室内温湿度**：通过 I²C 读取 DHT20，默认每 10 秒采样一次，支持 CRC 校验。
 - **网络天气**：以 Wi-Fi STA 模式联网，通过明文 HTTP 请求 `wttr.in`，默认查询武汉温度和湿度，启动联网后请求一次，之后每 30 秒更新。
 - **网络时间**：解析 HTTP 响应头的 `Date`，转换为北京时间（UTC+8）。
-- **彩屏显示**：ST7789、240 × 320、RGB565，显示室内温湿度、室外温湿度和时分秒。
+- **彩屏显示**：ILI9341、240 × 320、RGB565，显示室内温湿度、室外温湿度和时分秒。
 - **局部刷新**：使用脏矩形和条带缓冲，无需整屏帧缓冲；默认条带占用 960 B，脏区表最多保存 8 个矩形，溢出时退化为整屏标脏。
 - **基础外设**：包含 LED 和 BOOT 按键初始化、按键扫描接口，当前主循环未绑定按键交互。
 
@@ -16,27 +16,31 @@
 ## 硬件与接线
 
 - ESP32-S3 开发板。
-- ST7789 SPI 彩屏，当前配置为 240 × 320。
+- 2.8 英寸、240 × 320 SPI 触控屏模组，显示控制器为 ILI9341。
 - DHT20 I²C 温湿度传感器，7 位地址 `0x38`；代码中部分宏沿用 AHT20 命名，其他型号需自行确认兼容性。
 - 可访问互联网的 2.4 GHz Wi-Fi。
 
-接线以 `components/BSP/CONFIG/board.h` 为准，GPIO 编号不是排针物理序号。
+下表按新屏模组的引脚丝印和 `components/BSP/CONFIG/board.h` 中的 GPIO 配置编写。GPIO 编号指 ESP32-S3 的信号编号。
 
-| 外设 | 信号 | ESP32-S3 GPIO |
+| 外设 | 引脚丝印或信号 | ESP32-S3 接线 |
 | --- | --- | --- |
-| ST7789 | SCK / CLK | 4 |
-| ST7789 | MOSI / SDA / DIN | 5 |
-| ST7789 | RST | 6 |
-| ST7789 | DC | 7 |
-| ST7789 | CS | 15 |
-| ST7789 | BL | 16，高电平点亮 |
-| ST7789 | MISO | 不连接 |
+| LCD | `VCC` | `3V3`，以实际模组支持的供电电压为准 |
+| LCD | `GND` | `GND` |
+| LCD | `SCK` | GPIO4 |
+| LCD | `SDI(MOSI)` | GPIO5 |
+| LCD | `RESET` | GPIO6 |
+| LCD | `DC` | GPIO7 |
+| LCD | `CS` | GPIO15 |
+| LCD | `LED` | GPIO16，适用于高电平点亮的背光控制输入 |
+| LCD | `SDO(MISO)` | 只写屏时留空 |
 | DHT20 | SCL | 10 |
 | DHT20 | SDA | 11 |
 | LED | 控制引脚 | 2 |
 | BOOT 按键 | 输入引脚 | 0，低电平按下 |
 
-各模块需共地，供电按模块规格连接，GPIO 信号使用 3.3 V 电平。LED 和 BOOT 引脚分别在 `APP/LED/led.h`、`APP/KEY/key.h` 中配置，不同开发板需核对实际接线。
+仅使用显示功能时，触摸引脚 `T_CLK`、`T_CS`、`T_DIN`、`T_DO`、`T_IRQ` 和卡座引脚 `SD_SCK`、`SD_MISO`、`SD_MOSI`、`SD_CS` 均可留空。
+
+各模块需共地，GPIO 信号使用 3.3 V 电平。开发板 LED 和 BOOT 引脚分别在 `APP/LED/led.h`、`APP/KEY/key.h` 中配置，不同开发板需核对实际接线。
 
 ## 开发环境
 
@@ -82,7 +86,7 @@
 | `components/BSP/CONFIG/display_cfg.h` | 分辨率、面板偏移、条带缓冲、脏区容量 |
 | `components/BSP/CONFIG/app_config.h` | SPI/I²C 频率、采样周期、网络更新周期 |
 
-默认 SPI 目标频率为 36 MHz，I²C 为 100 kHz。显示由应用轮询驱动，ESP-IDF 本身运行 FreeRTOS。
+显示 SPI 目标频率为 10 MHz，I²C 为 100 kHz。显示由应用轮询驱动，ESP-IDF 本身运行 FreeRTOS。
 
 当前 SPI 使用**同步 FIFO 传输，未启用 DMA**，内部通过 64 B 缓冲分块发送。配置中保留的 `DMA` 命名不代表已实现异步 DMA 刷新。
 
@@ -132,7 +136,7 @@ idf.py -p YOUR_SERIAL_PORT flash monitor
     │   ├── DEVICES/          # 设备层
     │   │   ├── display/      # 显示生命周期、错误码与公共类型
     │   │   │   ├── gfx/      # 画布、绘图、脏区与条带刷新
-    │   │   │   ├── panel/    # ST7789 面板与寄存器序列
+    │   │   │   ├── panel/    # ILI9341 面板与寄存器序列
     │   │   │   └── text/     # 字库、文本与定点数绘制
     │   │   ├── sensor/       # DHT20 驱动与采样类型
     │   │   └── net/          # Wi-Fi 与 HTTP

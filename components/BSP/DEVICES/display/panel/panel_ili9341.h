@@ -1,7 +1,7 @@
 /**
  ******************************************************************************
- * @file    panel_st7789.h
- * @brief   L1 驱动层：ST7789 面板驱动（初始化序列 / 窗口 / 像素提交）
+ * @file    panel_ili9341.h
+ * @brief   L1 驱动层：ILI9341 面板驱动（初始化序列 / 窗口 / 像素提交）
  *
  * @note    分层位置：L1（Devices/display/panel）。只依赖 L0（lcd_port、
  *          os_port）与 lcd_types；**不含任何 HAL / STM32 符号**。
@@ -15,8 +15,8 @@
  ******************************************************************************
  */
 
-#ifndef PANEL_ST7789_H
-#define PANEL_ST7789_H
+#ifndef PANEL_ILI9341_H
+#define PANEL_ILI9341_H
 
 #ifdef __cplusplus
 extern "C" {
@@ -73,4 +73,4 @@ lcd_err_t panel_fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
 }
 #endif
 
-#endif /* PANEL_ST7789_H */
+#endif /* PANEL_ILI9341_H */

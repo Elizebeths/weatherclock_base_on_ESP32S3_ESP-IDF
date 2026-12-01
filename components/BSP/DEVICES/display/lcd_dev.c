@@ -8,7 +8,7 @@
 #include "display/lcd_dev.h"
 
 #include "display/lcd_port.h"
-#include "display/panel/panel_st7789.h"
+#include "display/panel/panel_ili9341.h"
 
 lcd_err_t lcd_dev_init(void) {
   /* 初始化期间先关背光，避免上电白屏/花屏闪烁（序列结束后由调用方点亮） */
