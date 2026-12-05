@@ -2,7 +2,7 @@
 #include "display/lcd_dev.h"
 #include "display/lvgl_display.h"
 #include "lvgl.h"
-
+#include "app_main.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -69,8 +69,12 @@ void app_display_poll(const sensor_sample_t *indoor, const app_net_sample_t *out
         set_text_if_changed(s_outdoor_humi_label, text);
     }
 
-    if (sensor_sample_valid(indoor) || outdoor != NULL)
+    if (app_refresh_in_progress())
+        set_text_if_changed(s_status_label, "Refreshing...");
+    else if (sensor_sample_valid(indoor) || outdoor != NULL)
         set_text_if_changed(s_status_label, "Live readings - Auto update");
+    else
+        set_text_if_changed(s_status_label, "Waiting for data");
 
     lv_timer_handler();
 }
@@ -97,10 +101,15 @@ static lv_obj_t* precision_label(lv_obj_t* parent, const char* text, int x, int 
 }
 
 /* 采集由独立任务定时执行，按钮仅提示自动刷新方式。 */
-static void precision_refresh_cb(lv_event_t* e)
+static void precision_refresh_cb(lv_event_t *e)
 {
-    lv_obj_t* status = (lv_obj_t*)lv_event_get_user_data(e);
-    lv_label_set_text(status, "Readings update automatically");
+    static bool ignore_press;
+    const lv_event_code_t code = lv_event_get_code(e);
+
+    if (code == LV_EVENT_PRESSED)
+        ignore_press = app_refresh_in_progress();
+    else if (code == LV_EVENT_CLICKED && !ignore_press)
+        app_request_refresh();
 }
 
 /* 构建新版温湿度界面，时间及读数由 app_display_poll() 更新。 */
@@ -186,35 +195,37 @@ void ui_init(void)
     lv_obj_set_style_radius(btn_refresh, 2, 0);
     lv_obj_set_style_bg_color(btn_refresh, dark, 0);
     lv_obj_set_style_bg_opa(btn_refresh, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(btn_refresh, ink, LV_STATE_PRESSED); /* 按下时加深背景。 */
+    lv_obj_set_style_bg_color(btn_refresh, lv_color_hex(0xB9DBFF), LV_STATE_PRESSED);
+    lv_obj_set_style_text_color(btn_refresh, lv_color_white(), LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(btn_refresh, lv_color_hex(0x142C4A), LV_STATE_PRESSED);
     lv_obj_set_scrollable(btn_refresh, false);
     /* 仅处理点击事件，并将状态标签作为用户数据交给回调。 */
-    lv_obj_add_event_cb(btn_refresh, precision_refresh_cb, LV_EVENT_CLICKED, s_status_label);
+    lv_obj_add_event_cb(btn_refresh, precision_refresh_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(btn_refresh, precision_refresh_cb, LV_EVENT_PRESSED, NULL);
 
     /* 将刷新图标和文字合并为一个标签，并在按钮中居中。 */
     lv_obj_t* refresh_text = lv_label_create(btn_refresh);
     lv_label_set_text(refresh_text, LV_SYMBOL_REFRESH "  Refresh");
     lv_obj_set_style_text_font(refresh_text, small, 0);
-    lv_obj_set_style_text_color(refresh_text, lv_color_white(), 0);
     lv_obj_center(refresh_text);
 
-    /* 底部页面指示：仅作静态展示，当前没有绑定页面切换行为。 */
-    precision_label(root, "Climate", 48, 301, 52, small, muted, LV_TEXT_ALIGN_LEFT);
+    // /* 底部页面指示：仅作静态展示，当前没有绑定页面切换行为。 */
+    // precision_label(root, "Climate", 48, 301, 52, small, muted, LV_TEXT_ALIGN_LEFT);
 
-    /* 第一页指示为深色长圆点，其他两页为浅色小圆点。 */
-    for (int i = 0; i < 3; i++)
-    {
-        lv_obj_t* dot = lv_obj_create(root);
-        lv_obj_remove_style_all(dot);
-        lv_obj_set_pos(dot, 108 + i * 14, 306);
-        lv_obj_set_size(dot, i == 0 ? 12 : 4, 4);
-        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_color(dot, i == 0 ? ink : line, 0);
-        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
-        lv_obj_set_scrollable(dot, false);
-    }
+    // /* 第一页指示为深色长圆点，其他两页为浅色小圆点。 */
+    // for (int i = 0; i < 3; i++)
+    // {
+    //     lv_obj_t* dot = lv_obj_create(root);
+    //     lv_obj_remove_style_all(dot);
+    //     lv_obj_set_pos(dot, 108 + i * 14, 306);
+    //     lv_obj_set_size(dot, i == 0 ? 12 : 4, 4);
+    //     lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+    //     lv_obj_set_style_bg_color(dot, i == 0 ? ink : line, 0);
+    //     lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+    //     lv_obj_set_scrollable(dot, false);
+    // }
 
-    precision_label(root, "1 / 3", 154, 301, 38, small, muted, LV_TEXT_ALIGN_RIGHT);
+    // precision_label(root, "1 / 3", 154, 301, 38, small, muted, LV_TEXT_ALIGN_RIGHT);
 
     /* Wi-Fi 和电量尚未接入状态更新。 */
     (void)label_wifi;

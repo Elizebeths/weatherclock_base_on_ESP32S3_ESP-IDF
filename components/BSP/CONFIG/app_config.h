@@ -78,9 +78,9 @@
 #define APP_DHT20_CRC_ENABLE 1
 
 /** 温湿度采样周期(ms)：正常运行时两次采样之间的间隔 */
-#define APP_SENSOR_PERIOD_MS 10000U
+#define APP_SENSOR_PERIOD_MS 60000U
 
-#define APP_NET_PERIOD_MS 30000U
+#define APP_NET_PERIOD_MS 60000U
 
 /** 任务调度：ESP-IDF 的任务栈大小以字节为单位。 */
 #define APP_UI_PERIOD_MS 50U

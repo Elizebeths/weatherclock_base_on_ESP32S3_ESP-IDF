@@ -1,0 +1,722 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>天气时钟样式集 · Fieldclock</title>
+  <style>
+    :root{--ink:#192e2a;--muted:#52665f;--line:#d3dcd4;--white:#fbfcf8;--acid:#d4ea82;--mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;--sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",Arial,sans-serif}
+    *{box-sizing:border-box}
+    body{margin:0;color:var(--ink);background:#f5f6f0;font:15px/1.6 var(--sans);-webkit-font-smoothing:antialiased}
+    h1,h2,h3,p{margin:0}
+    button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
+    button:focus-visible,input:focus-visible{outline:3px solid #658406;outline-offset:3px}
+    button:disabled{cursor:default}
+    .wrap{width:min(1160px,calc(100% - 72px));margin:auto}
+    .top{background:var(--white);border-bottom:1px solid var(--line)}
+    .bar,.brand,.hardware,.intro,.actions,.workspace-head,.part,.stage-head,.stage-foot,.card-label,.card-name,.deck-head,.swatches,.details dt,.toggle{display:flex;align-items:center}
+    .bar{height:58px;justify-content:space-between}
+    .brand{gap:10px}
+    .brand-mark{width:30px;height:30px;background:var(--ink);border-radius:7px;display:grid;place-items:center}
+    .wordmark{font:750 20px/1 Arial,sans-serif;letter-spacing:-1px}
+    .brand-sub{font-size:12px;color:var(--muted);margin-left:5px;padding-left:15px;border-left:1px solid #b6c3b8}
+    .hardware{gap:10px;font:11px/1.4 var(--mono);letter-spacing:.03em}
+    .led{height:7px;width:7px;display:inline-block;border-radius:50%;background:#799e42;box-shadow:0 0 0 3px #e6ecd9}
+    .intro{justify-content:space-between;gap:16px;margin:29px 0 24px}
+    h1{font-size:clamp(30px,3.1vw,45px);line-height:1.22;letter-spacing:-.05em;font-weight:750}
+    .intro p{color:var(--muted);font-size:14px;margin-top:7px}
+    .btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;border:1px solid #b9c6b9;border-radius:7px;background:var(--white);min-height:39px;padding:0 15px;font-size:13px;font-weight:650;white-space:nowrap}
+    .btn:hover,.step:hover{background:#e7ecdf}
+    .btn:active,.step:active{transform:translateY(1px)}
+    .draw{background:#e8f0ce;border-color:#bfcc9d}
+    .draw:hover{background:#dce8b8}
+    .icon{height:17px;width:17px;display:inline-block;flex:none}
+    .workspace{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(350px,1fr);border:1px solid #c6d0c5;border-radius:13px;overflow:hidden;background:var(--white)}
+    .stage{position:relative;isolation:isolate;display:grid;place-items:center;min-height:430px;overflow:hidden;background-color:#d9e2d1;background-image:radial-gradient(#9daa9859 .85px,transparent .95px);background-size:12px 12px;border-right:1px solid #c2cdbf}
+    .stage-head,.stage-foot{position:absolute;left:19px;right:19px;justify-content:space-between;color:#42553d;z-index:2;font:10px/1.2 var(--mono);letter-spacing:.05em}
+    .stage-head{top:17px}.stage-foot{bottom:14px}
+    .stage-tag{display:flex;align-items:center;gap:7px;font-weight:bold}
+    .viewfinder{display:inline-block;width:12px;height:12px;background:linear-gradient(#4d654a,#4d654a) left top/4px 1px,linear-gradient(#4d654a,#4d654a) left top/1px 4px,linear-gradient(#4d654a,#4d654a) right top/4px 1px,linear-gradient(#4d654a,#4d654a) right top/1px 4px,linear-gradient(#4d654a,#4d654a) left bottom/4px 1px,linear-gradient(#4d654a,#4d654a) left bottom/1px 4px,linear-gradient(#4d654a,#4d654a) right bottom/4px 1px,linear-gradient(#4d654a,#4d654a) right bottom/1px 4px;background-repeat:no-repeat}
+    .stage-foot label{display:flex;align-items:center;gap:6px;cursor:pointer;line-height:1.5}
+    .stage-foot input{accent-color:#263c28;margin:0;height:13px;width:13px}
+    .step{width:32px;height:32px;position:absolute;top:50%;margin-top:-16px;display:grid;place-items:center;border-radius:50%;border:1px solid #aab9a4;background:#eff2e8;color:#3c5039}
+    .previous{left:clamp(13px,5%,45px)}.next{right:clamp(13px,5%,45px)}
+    .chevron{width:8px;height:8px;border-right:1.7px solid;border-top:1.7px solid;transform:rotate(45deg);margin-right:3px}
+    .previous .chevron{transform:rotate(225deg);margin-left:5px}
+    .unit{position:relative;width:274px;height:368px;padding:18px 16px 28px;border:1px solid #26312e;border-radius:19px;background:linear-gradient(107deg,#47554d 0%,#35413b 8%,#2c3732 56%,#252f2a 100%);box-shadow:inset 0 1px 1px 1px #758076,inset 0 -3px 2px 1px #161e1a,1px 3px 0 #2a342e,3px 7px 0 -2px #6c7969,8px 17px 16px -8px #273d2f6b,12px 25px 27px -11px #33453255}
+    .unit::before,.unit::after{content:"";position:absolute;top:7px;width:4px;height:4px;border:1px solid #1d2721;border-radius:50%;background:linear-gradient(140deg,#647067 35%,#263128 45% 64%,#455349 70%)}
+    .unit::before{left:9px}.unit::after{right:9px}
+    .glass{position:relative;width:240px;height:320px;outline:4px solid #17231d;box-shadow:0 0 0 5px #4a574d;background:#17231d;overflow:hidden}
+    #screen,#damage{position:absolute;inset:0;width:240px;height:320px}
+    #damage{pointer-events:none}
+    .hit{position:absolute;left:0;right:0;bottom:0;height:34px;border:0;background:transparent}
+    .hit:focus-visible{outline-offset:-3px}
+    .unit-foot{display:flex;align-items:center;justify-content:space-between;height:28px;padding:0 6px;color:#c1c9b9;font:700 8px/1 var(--mono);letter-spacing:1.4px}
+    .ports{width:32px;height:4px;background:repeating-linear-gradient(90deg,#141d17 0 3px,transparent 3px 6px);border-bottom:1px solid #566156}
+    .info{padding:27px clamp(20px,3.2vw,42px);display:flex;flex-direction:column;justify-content:center;align-items:stretch}
+    .workspace-head{gap:9px;color:var(--muted);font:11px/1.2 var(--mono);letter-spacing:.12em}
+    .index{display:inline-flex;align-items:center;justify-content:center;height:21px;min-width:32px;color:var(--ink);background:#e5ecd6;border:1px solid #c9d6b8;border-radius:3px;font-weight:700;letter-spacing:.05em}
+    h2{font-size:clamp(29px,3.2vw,43px);line-height:1.2;letter-spacing:-.055em}
+    .face-title{margin:14px 0 4px}
+    .en{font:italic 24px/1.1 Georgia,"Times New Roman",serif;color:#566c5f}
+    .desc{margin:14px 0 16px;font-size:14px;line-height:1.75;color:#40534b}
+    .details{display:grid;grid-template-columns:auto 1fr;gap:10px 16px;align-items:center;border-top:1px solid var(--line);padding-top:14px;margin:0 0 19px;font-size:12px}
+    .details dt{color:var(--muted);white-space:nowrap}
+    .details dd{margin:0}.swatches{gap:6px}
+    .swatches span{width:25px;height:12px;border-radius:3px;border:1px solid #24352630}
+    .actions{gap:8px}.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+    .primary:hover{background:#314a40}.primary:disabled{background:#4d6056;color:#eef1e9}
+    .feedback{margin-top:10px;min-height:16px;font:11px/1.5 var(--mono);color:var(--muted)}
+    .deck{margin:26px 0 29px}
+    .deck-head{justify-content:space-between;margin-bottom:12px}
+    .deck-head h2{font-size:19px;letter-spacing:-.03em}
+    .deck-head span{font:11px/1 var(--mono);color:var(--muted)}
+    .cards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+    .card{position:relative;min-width:0;text-align:left;padding:5px 5px 7px;border:1px solid #cbd4c8;border-radius:8px;background:#fbfcf8;overflow:hidden}
+    .card:hover{border-color:#70836a}
+    .card[aria-pressed=true]{border-color:#324c39;box-shadow:0 0 0 1px #324c39;background:#f0f4e7}
+    .card-art{display:block;width:100%;height:auto;aspect-ratio:3.3;border-radius:4px}
+    .card-label{padding:7px 3px 0;justify-content:space-between;gap:3px}
+    .card-name{gap:6px;min-width:0;white-space:nowrap;font-size:13px;font-weight:680}
+    .card-num{font:10px/1 var(--mono);color:var(--muted)}
+    .selected-mark{visibility:hidden;display:grid;place-items:center;width:15px;height:15px;border-radius:50%;background:#304638;color:#ecf3e4;font:10px/1 Arial}
+    .card[aria-pressed=true] .selected-mark{visibility:visible}
+    .sr{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+    @media(max-width:850px){.wrap{width:calc(100% - 36px)}.workspace{grid-template-columns:minmax(340px,1.08fr) minmax(276px,1fr)}.info{padding:23px 20px}.cards{gap:7px}.card-name{gap:4px;font-size:12px}.card-num{font-size:9px}.card-label{padding-inline:0}.selected-mark{width:12px;height:12px}}
+    @media(max-width:665px){.workspace{grid-template-columns:1fr}.stage{min-height:426px;border-right:0;border-bottom:1px solid #c2cdbf}.info{padding:19px 22px;display:grid;grid-template-columns:1fr auto}.workspace-head,.desc,.details,.actions,.feedback{grid-column:1/-1}.en{align-self:end;margin-bottom:3px;font-size:21px}.face-title{margin:8px 0 0}.desc{margin:10px 0 12px}.details{margin-bottom:14px}.cards{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.hardware{font-size:10px}.brand-sub{display:none}.intro{margin:21px 0 15px}.intro p{font-size:12px}.draw{padding:0 10px}.deck{margin-top:20px}}
+    @media(max-width:400px){.wrap{width:calc(100% - 20px)}.stage{min-height:410px}.step{width:24px;height:32px;border-radius:5px}.previous{left:3px}.next{right:3px}.stage-head{top:8px;left:10px;right:10px}.stage-foot{bottom:6px;left:10px;right:10px}.card-num{display:none}.intro p{max-width:185px}.info{padding:17px}.intro h1{font-size:27px}}
+    @media(max-width:344px){.step{top:auto;bottom:6px;margin:0;height:22px}.stage-foot{left:34px;right:34px}}
+  </style>
+</head>
+<body>
+  <header class="top"><div class="wrap bar">
+    <div class="brand"><span class="brand-mark"><canvas data-icon="brand" width="21" height="21" aria-hidden="true"></canvas></span><b class="wordmark" lang="en">Fieldclock</b><span class="brand-sub">天气时钟设计室</span></div>
+    <div class="hardware"><span class="led"></span>ESP32-S3 / ILI9341</div>
+  </div></header>
+  <main class="wrap">
+    <section class="intro" aria-label="样式集">
+      <div><h1>天气时钟样式集</h1><p>同一组室内外读数，五种看时间的方式。</p></div>
+      <button type="button" class="btn draw" id="shuffle"><canvas aria-hidden="true" class="icon" data-icon="shuffle"></canvas>随机抽卡</button>
+    </section>
+    <section class="workspace" aria-labelledby="title">
+      <div class="stage">
+        <div class="stage-head"><span class="stage-tag"><i class="viewfinder"></i>屏幕预览</span><span>240 × 320 PX</span></div>
+        <button class="step previous" id="prev" type="button" aria-label="上一款样式"><i class="chevron"></i></button>
+        <div class="unit"><div class="glass">
+          <canvas id="screen" width="240" height="320" role="img" aria-label="天气时钟模拟屏"></canvas>
+          <canvas id="damage" width="240" height="320" aria-hidden="true"></canvas>
+          <button id="screen-refresh" class="hit" type="button" aria-label="点击表盘底部模拟刷新"></button>
+        </div><div class="unit-foot" aria-hidden="true"><span>ESP32–S3</span><i class="ports"></i></div></div>
+        <button class="step next" id="next" type="button" aria-label="下一款样式"><i class="chevron"></i></button>
+        <div class="stage-foot"><span>1:1 &nbsp;原尺寸</span><label><input id="inspect" type="checkbox">显示重绘区</label></div>
+      </div>
+      <div class="info">
+        <div class="workspace-head"><span class="index" id="index">01</span><span>/ 05</span></div>
+        <h2 class="face-title" id="title">等压线</h2><p class="en" lang="en" id="english">Isobar</p>
+        <p class="desc" id="desc"></p>
+        <dl class="details"><dt>局部动效</dt><dd id="motion"></dd><dt>屏幕色板</dt><dd class="swatches" id="swatches"></dd></dl>
+        <div class="actions">
+          <button type="button" class="btn primary" id="refresh"><canvas class="icon" data-icon="refresh" aria-hidden="true"></canvas><span>模拟刷新</span></button>
+          <button type="button" class="btn" id="pause" aria-pressed="false"><canvas class="icon" data-icon="pause" aria-hidden="true"></canvas><span>暂停动效</span></button>
+        </div>
+        <div class="feedback" id="feedback" role="status"></div>
+      </div>
+    </section>
+    <section class="deck" aria-labelledby="deck-heading">
+      <div class="deck-head"><h2 id="deck-heading">样式卡组</h2><span>01 — 05</span></div>
+      <div id="cards" class="cards"></div>
+    </section>
+    <noscript>请启用 JavaScript 以加载五款模拟表盘。</noscript>
+  </main>
+  <script>
+    'use strict';
+    const mono = 'Menlo, Consolas, monospace';
+    function rect(c,x,y,w,h,color){c.fillStyle=color;c.fillRect(x,y,w,h)}
+    function txt(c,value,x,y,size,color,o={}){
+      c.font=(o.weight || 400)+' '+size+'px '+(o.font || 'Arial, sans-serif');
+      c.fillStyle=color;c.textAlign=o.align || 'left';c.textBaseline='alphabetic';
+      if('letterSpacing' in c) c.letterSpacing=(o.spacing || 0)+'px';
+      c.fillText(value,x,y);
+    }
+    function line(c,x1,y1,x2,y2,color,width=1){
+      c.beginPath();c.moveTo(x1,y1);c.lineTo(x2,y2);c.lineWidth=width;c.strokeStyle=color;c.stroke();
+    }
+    function dot(c,x,y,r,color){c.beginPath();c.arc(x,y,r,0,2*Math.PI);c.fillStyle=color;c.fill()}
+    function ring(c,x,y,r,color,width=1){
+      c.beginPath();c.arc(x,y,r,0,2*Math.PI);c.strokeStyle=color;c.lineWidth=width;c.stroke();
+    }
+    // Nested, gently tilted contours are a static background that can be cached on a panel.
+    function contours(c,cx,cy){
+      c.save();c.translate(cx,cy);c.rotate(-.38);
+      for(let i=0;i<20;i++){
+        const r=4+i*5.7;
+        c.beginPath();
+        for(let k=0;k<=88;k++){
+          const t=k*Math.PI/44;
+          const warp=1+.12*Math.cos(3*t+.6)+.08*Math.sin(2*t-.8)+.055*Math.sin(5*t+i*.09);
+          const x=Math.cos(t)*r*warp*1.28,y=Math.sin(t)*r*warp*.85;
+          if(k===0)c.moveTo(x,y);else c.lineTo(x,y);
+        }
+        c.closePath();c.strokeStyle=i%4===0?'#83a980':'#557f71';c.lineWidth=i%4===0?1.15:.75;c.stroke();
+      }
+      c.restore();
+    }
+    function drawIsobar(c,s){
+      const dark='#142f2b',mint='#e3f2d9',accent='#dcf58a',soft='#aecbb7',rule='#4c7160';
+      rect(c,0,0,240,320,dark);
+      c.save();c.beginPath();c.rect(0,34,240,102);c.clip();
+      rect(c,0,34,240,102,'#22473c');
+      for(let x=0;x<240;x+=12)for(let y=39;y<136;y+=12)rect(c,x,y,1,1,'#53705c');
+      contours(c,167,83);c.restore();
+      // Location beacon occupies a 19 × 19 px square.
+      const radius=[4,5,6,7,8,9,8,7,6,5,4,4][Math.floor(s.tick/2)];
+      ring(c,167,83,radius,accent);dot(c,167,83,2.5,accent);
+      line(c,11,12,20,12,accent,2);line(c,11,16,17,16,accent,2);line(c,11,20,14,20,accent,2);
+      txt(c,'ISOBAR',27,21,12,mint,{font:mono,weight:700,spacing:1});
+      txt(c,'WUHAN',228,21,12,soft,{font:mono,align:'right',weight:600,spacing:1});
+      rect(c,10,108,79,18,dark);txt(c,'FIELD MAP',16,121,10,soft,{font:mono,weight:700,spacing:.8});
+      txt(c,s.time,10,185,55,accent,{weight:700,font:'Arial, sans-serif',spacing:-2});
+      txt(c,s.day,227,158,11,mint,{font:mono,align:'right',weight:700});
+      txt(c,s.date,227,177,12,soft,{font:mono,align:'right'});
+      line(c,12,194,228,194,rule);line(c,122,204,122,276,rule);
+      for(const [x,label,temp,humi] of [[12,'INDOOR',s.indoor,s.ih],[134,'OUTDOOR',s.outdoor,s.oh]]){
+        txt(c,label,x,214,11,soft,{font:mono,weight:700,spacing:.5});
+        txt(c,temp+'°',x,249,32,mint,{weight:650});
+        txt(c,'C',x+Math.ceil(c.measureText(temp+'°').width)+2,246,12,soft,{weight:600});
+        txt(c,'RH '+humi+'%',x,271,13,soft,{font:mono});
+      }
+      rect(c,0,286,240,34,'#304b3e');dot(c,15,303,3,accent);
+      if(s.busy)ring(c,15,303,4+s.tick%4,accent);
+      txt(c,s.busy?'SAMPLING':'AUTO / 60s',25,307,11,mint,{font:mono});
+      txt(c,s.busy?'READING…':'REFRESH  +',228,307,12,accent,{font:mono,align:'right',weight:700});
+    }
+function drawTidal(c, s) {
+  const blue = '#193ba0', dark = '#142a6b', pale = '#f4f2dc', silver = '#bdccef';
+  const amber = '#ffbd57', notch = '#496096';
+  const mono = '"IBM Plex Mono", Menlo, Consolas, monospace';
+  const sans = '"Barlow Condensed", "Arial Narrow", Arial, sans-serif';
+  function polygon(points, color) {
+    c.fillStyle = color;
+    c.beginPath();
+    points.forEach(([x,y], i) => i ? c.lineTo(x,y) : c.moveTo(x,y));
+    c.closePath();
+    c.fill();
+  }
+  function wave(x, y, w, color) {
+    c.beginPath();
+    for (let j=0; j<=w; j++) {
+      const v = y + Math.sin(j * Math.PI / 8) * 2.5;
+      if (j === 0) c.moveTo(x, v); else c.lineTo(x+j, v);
+    }
+    c.strokeStyle = color;
+    c.lineWidth = 1.8;
+    c.stroke();
+  }
+  // Seven-segment numerals use the same seven flat shapes for all ten digits.
+  const maps = ['abcdef','bc','abdeg','abcdg','bcfg','acdfg','acdefg','abc','abcdefg','abcdfg'];
+  const segments = {
+    a:[[4,0],[32,0],[36,4],[31,8],[8,8],[0,1]],
+    b:[[33,9],[38,4],[38,25],[34,29],[30,25],[30,13]],
+    c:[[34,31],[38,35],[38,57],[30,50],[30,35]],
+    d:[[8,51],[29,51],[37,58],[4,58],[0,54]],
+    e:[[0,35],[4,31],[8,35],[8,49],[0,55]],
+    f:[[0,4],[8,11],[8,24],[4,29],[0,25]],
+    g:[[5,29],[9,25],[29,25],[33,29],[29,33],[9,33]]
+  };
+  rect(c,0,0,240,320,blue);
+  wave(13,18,26,pale);
+  txt(c,'TIDAL FM',47,23,15,pale,{font:sans,weight:800,spacing:1});
+  txt(c,s.day+'  '+s.date,226,22,11,silver,{font:mono,weight:600,align:'right'});
+  rect(c,14,32,212,1,notch);
+  const time = s.time.replace(':','');
+  [27,69,129,171].forEach((x,n) => {
+    const lit = maps[Number(time[n])] || '';
+    Object.entries(segments).forEach(([name,pts]) => {
+      polygon(pts.map(([u,v])=>[x+u,43+v]), lit.includes(name) ? pale : '#24439b');
+    });
+  });
+  rect(c,115,60,7,7,amber);
+  rect(c,115,80,7,7,amber);
+
+  rect(c,14,113,212,63,dark);
+  txt(c,'WUHAN',22,129,11,pale,{font:mono,weight:700,spacing:1});
+  txt(c,'SECONDS',218,129,10,silver,{font:mono,align:'right'});
+  rect(c,24,149,192,1,notch);
+  for(let i=0;i<=60;i++){
+    const x = Math.round(25 + 190*i/60);
+    const h = i%15 === 0 ? 12 : i%5 === 0 ? 9 : 4;
+    rect(c,x,150-h,1,h,i%5 === 0 ? pale : '#889cc9');
+  }
+  [0,15,30,45,60].forEach(v=>{
+    txt(c,String(v).padStart(2,'0'),25+190*v/60,166,9,silver,{font:mono,align:'center'});
+  });
+  const settling = s.busy ? Math.sin(s.loading*5*Math.PI)*6*(1-s.loading) : 0;
+  const needle = Math.round(25 + 190*s.phase/60 + settling);
+  rect(c,needle-1,133,3,20,amber);
+  polygon([[needle-4,152],[needle+4,152],[needle,157]],amber);
+
+  txt(c,'TEMP °C',152,194,10,silver,{font:mono,align:'right'});
+  txt(c,'RH %',223,194,10,silver,{font:mono,align:'right'});
+  rect(c,14,201,212,1,notch);
+  function reading(label,t,h,y){
+    txt(c,label,16,y,12,pale,{font:sans,weight:700});
+    txt(c,t,152,y+1,21,pale,{font:mono,align:'right',weight:600});
+    txt(c,h,223,y+1,21,pale,{font:mono,align:'right',weight:600});
+  }
+  reading('INDOOR',s.indoor,s.ih,225);
+  rect(c,14,238,212,1,notch);
+  reading('OUTDOOR',s.outdoor,s.oh,264);
+  rect(c,0,285,240,35,amber);
+  for(let i=0;i<4;i++) {
+    const height = s.busy ? 3 + ((s.tick+i*3)%12) : 4+i*3;
+    rect(c,16+i*4,309-height,2,height,dark);
+  }
+  txt(c,s.busy?'TUNING…':'REFRESH READINGS',41,307,12,dark,{font:mono,weight:700});
+  line(c,207,302,221,302,dark,1.6);
+  line(c,216,298,221,302,dark,1.6);
+  line(c,216,306,221,302,dark,1.6);
+}
+
+function drawRidge(c, s) {
+  const sky = '#e6edd2', snow = '#f7f5d9', far = '#a9c8af', middle = '#7caa8e';
+  const spruce = '#487969', forest = '#375e50', pine = '#203f39', soft = '#aec9a4';
+  const pumpkin = '#e4aa71', sand = '#e1d3a6';
+  const mono = '"IBM Plex Mono", Menlo, Consolas, monospace';
+  const ui = '"Barlow", Verdana, sans-serif';
+  rect(c,0,0,240,320,sky);
+  const font = {
+    '0':['01110','11011','11011','11011','11011','11011','01110'],
+    '1':['00110','01110','00110','00110','00110','00110','01111'],
+    '2':['01110','11011','00011','00110','01100','11000','11111'],
+    '3':['11110','00011','00011','01110','00011','00011','11110'],
+    '4':['00011','00111','01111','11011','11111','00011','00011'],
+    '5':['11111','11000','11000','11110','00011','00011','11110'],
+    '6':['01110','11000','11000','11110','11011','11011','01110'],
+    '7':['11111','00011','00011','00110','00110','01100','01100'],
+    '8':['01110','11011','11011','01110','11011','11011','01110'],
+    '9':['01110','11011','11011','01111','00011','00011','01110'],
+    ':':['0','0','1','0','0','1','0']
+  };
+  function bitmap(x,y,rows,size,color) {
+    rows.forEach((row,i) => [...row].forEach((bit,j) => {
+      if(bit==='1') rect(c,x+j*size,y+i*size,size,size,color);
+    }));
+  }
+  bitmap(12,10,['01110','11011','11011','01110','00100'],2,forest);
+  txt(c,'WUHAN',27,21,12,pine,{font:mono,weight:700,spacing:1});
+  txt(c,s.day+' '+s.date,228,21,11,forest,{font:mono,weight:600,align:'right'});
+  let x = 11;
+  for(const char of s.time) {
+    const rows=font[char];
+    if(!rows) continue;
+    bitmap(x,35,rows,5,pine);
+    x += (rows[0].length+1)*5;
+  }
+  // All terrain is static. Pixel columns quantize the silhouettes to a 3-pixel grid.
+  function ridge(stops, color) {
+    let i=0;
+    for(let x=0;x<240;x+=3){
+      while(i+2<stops.length && x>=stops[i+1][0]) i++;
+      const [x1,y1]=stops[i], [x2,y2]=stops[i+1];
+      const y=3*Math.round((y1+(y2-y1)*(x-x1)/(x2-x1))/3);
+      rect(c,x,y,3,178-y,color);
+    }
+  }
+  function tree(x,y,k,color) {
+    bitmap(x,y,['0001000','0011100','0011100','0111110','0011100','0111110','1111111','0001000'],k,color);
+  }
+  bitmap(183,38,['00111100','01111110','11111111','11111111','11111111','11111111','01111110','00111100'],3,pumpkin);
+  const cloudShift = s.tick < 12 ? 0 : 2;
+  bitmap(152+cloudShift,59,['0000111100000','0011111111000','1111111111110'],2,snow);
+  const birdFrame = Math.floor(s.tick/4)%3;
+  const birdWing = [['10001','01010','00100'],['00000','11011','00100'],['00000','00100','11011']];
+  bitmap(108+birdFrame,76-birdFrame,birdWing[birdFrame],2,forest);
+  rect(c,20,88,18,2,snow);
+  rect(c,27,86,7,2,snow);
+  ridge([[0,118],[27,99],[45,107],[90,81],[111,98],[132,94],[159,74],[177,85],[198,71],[240,96]],far);
+  ridge([[0,120],[33,111],[57,125],[84,107],[120,118],[144,105],[168,116],[204,91],[240,106]],middle);
+  ridge([[0,138],[30,136],[63,126],[99,143],[144,123],[174,136],[207,121],[240,129]],spruce);
+  ridge([[0,162],[36,150],[72,156],[99,148],[126,153],[159,140],[195,151],[240,137]],forest);
+  [[0,129,3],[19,143,2],[32,143,2],[65,150,1],[85,144,1],[128,144,1],[178,132,2],[193,138,2],[209,121,3],[226,117,3]].forEach(([u,v,k])=>tree(u,v,k,forest));
+  // A little lookout and the light in its window give the foreground a focal point.
+  rect(c,146,128,19,14,sand);
+  rect(c,162,122,3,9,pine);
+  rect(c,142,126,24,3,pine);
+  rect(c,145,123,19,3,pumpkin);
+  rect(c,148,120,13,3,pumpkin);
+  rect(c,151,117,7,3,pumpkin);
+  rect(c,150,131,4,4,pumpkin);
+  rect(c,157,133,4,9,forest);
+  rect(c,143,142,22,2,pine);
+  [[4,149,3],[25,153,3],[58,161,2],[182,156,2],[199,150,3],[223,143,3]].forEach(([u,v,k])=>tree(u,v,k,pine));
+  const path = [[160,145,4],[155,147,7],[144,149,13],[137,151,11],[127,153,14],[130,155,9],[137,157,12],[141,159,11],[128,161,19],[115,163,18],[99,165,22],[83,167,24],[72,169,21],[54,171,30]];
+  path.forEach(([u,v,w])=>rect(c,u,v,w,2,soft));
+  rect(c,0,176,240,110,sky);
+  rect(c,0,176,240,3,pine);
+  rect(c,0,181,240,1,soft);
+  rect(c,119,192,1,79,soft);
+  function panel(x, label, t, h) {
+    rect(c,x,193,5,5,forest);
+    txt(c,label,x+10,200,11,forest,{font:mono,weight:700,spacing:.7});
+    const size = t.length > 4 ? 22 : 27;
+    txt(c,t,x,234,size,pine,{font:mono,weight:700});
+    txt(c,'°C',x+Math.ceil(size * .61 * t.length)+2,226,12,forest,{font:mono,weight:700});
+    txt(c,h+'% RH',x,263,13,pine,{font:mono,weight:600});
+    rect(c,x,243,92,1,soft);
+  }
+  panel(13,'INDOOR',s.indoor,s.ih);
+  panel(132,'OUTDOOR',s.outdoor,s.oh);
+  rect(c,0,284,240,36,pine);
+  bitmap(14,296,['0011100','0110110','1100011','0000011','0000110','0011100'],2,soft);
+  txt(c,s.busy?'UPDATING…':'REFRESH',38,307,13,snow,{font:ui,weight:700,spacing:1});
+  if(s.busy) {
+    for(let i=0;i<3;i++) rect(c,203+i*7,301,4,4,i===Math.floor(s.tick/4)%3 ? snow : spruce);
+  } else {
+    bitmap(214,298,['100','010','001','010','100'],2,soft);
+  }
+}
+
+function drawAlmanac(c, s) {
+  const paper = '#fff0d4', dark = '#332b25', red = '#a73124';
+  const cover = '#bc4230', ring = '#f6d8ac', faint = '#d6bfa2';
+  const serif = 'Georgia, "Times New Roman", serif';
+  const sans = 'Arial, sans-serif';
+  const mono = 'Menlo, Consolas, monospace';
+  const right = {align:'right', font:sans, weight:600};
+  const mark = (label, x, y, color = dark) =>
+    txt(c, label, x, y, 11, color, {font:sans, weight:700});
+  rect(c, 0, 0, 240, 320, paper);
+  rect(c, 0, 0, 240, 21, cover);
+  rect(c, 0, 19, 240, 2, red);
+  for (const x of [24, 62, 100, 138, 176, 214]) {
+    dot(c, x, 14, 3, red);
+    rect(c, x - 1, 0, 3, 14, ring);
+  }
+  txt(c, 'Wuhan', 12, 56, 31, dark, {font:serif, weight:700});
+  const [month, day] = s.date.split('.');
+  txt(c, s.day + '  ' + month + '/' + day, 227, 52, 13, red, right);
+  line(c, 13, 64, 227, 64, dark, 2);
+  line(c, 13, 68, 227, 68, dark);
+
+  txt(c, s.time, 119, 137, 70, dark, {font:serif, weight:700, align:'center'});
+  // A one-second letterpress counter settles into a small, fixed register.
+  line(c, 13, 151, 96, 151, faint);
+  line(c, 144, 151, 227, 151, faint);
+  rect(c, 100, 140, 40, 22, red);
+  const secs = String(s.phase).padStart(2, '0');
+  c.save();
+  c.beginPath();c.rect(100,141,40,19);c.clip();
+  const settle = s.subsecond < 2 ? [4,1][s.subsecond] : 0;
+  txt(c, secs, 120, 156+settle, 16, paper, {font:mono, weight:700, align:'center'});
+  c.restore();
+
+  line(c, 13, 174, 227, 174, dark, 2);
+  mark('READINGS', 13, 189);
+  txt(c, 'TEMP °C', 151, 189, 11, red, right);
+  txt(c, 'RH %', 227, 189, 11, red, right);
+  line(c, 13, 197, 227, 197, dark);
+  for (const [name, temp, humidity, y] of [
+    ['Indoor', s.indoor, s.ih, 223], ['Outdoor', s.outdoor, s.oh, 262]
+  ]) {
+    txt(c, name, 13, y, 17, dark, {font:serif, weight:700});
+    txt(c, temp, 151, y, 23, dark, {font:serif, align:'right'});
+    txt(c, humidity, 227, y, 23, dark, {font:serif, align:'right'});
+    line(c, 13, y + 11, 227, y + 11, y === 223 ? faint : dark, y === 223 ? 1 : 2);
+  }
+
+  // The refresh control looks like a printer's stamp. Only it shifts on press.
+  mark('AUTO / 60s', 13, 306, red);
+  const press = s.busy && s.loading < .24 ? 2 : 0;
+  c.save();
+  c.translate(175, 301 + press);
+  c.rotate(-.045);
+  c.strokeStyle = red; c.lineWidth = 2;
+  c.strokeRect(-51, -12, 102, 24);
+  c.strokeStyle = faint; c.lineWidth = 1;
+  c.strokeRect(-48, -9, 96, 18);
+  txt(c, s.busy ? 'UPDATING' : 'REFRESH', 0, 4, 12, red,
+      {font:mono, weight:700, align:'center'});
+  c.restore();
+}
+
+function drawLunar(c, s) {
+  const night = '#231d38', dial = '#302642', pale = '#ece5f5';
+  const lilac = '#c1a7e6', soft = '#b9adca', grid = '#625271', blush = '#f0bcbd';
+  const sans = 'Arial, sans-serif', mono = 'Menlo, Consolas, monospace';
+  const center = {align:'center', font:mono, weight:600};
+  const right = {align:'right', font:sans, weight:600};
+  const cx = 120, cy = 105;
+  const xy = (angle, radius) => [cx + Math.sin(angle) * radius, cy - Math.cos(angle) * radius];
+  const radialLine = (angle, inner, outer, color, width) => {
+    const a = xy(angle, inner), b = xy(angle, outer);
+    line(c, a[0], a[1], b[0], b[1], color, width);
+  };
+  const circle = (x, y, radius, color, width=1) => {
+    c.beginPath(); c.arc(x, y, radius, 0, 2*Math.PI);
+    c.lineWidth = width; c.strokeStyle = color; c.stroke();
+  };
+  function star(x, y, r) {
+    line(c, x-r, y, x+r, y, grid);
+    line(c, x, y-r, x, y+r, grid);
+  }
+  rect(c, 0, 0, 240, 320, night);
+  // A crescent cut from two disks is repeated in the second hand's moon marker.
+  dot(c, 18, 16, 7, lilac); dot(c, 21, 13, 6, night);
+  txt(c, 'WUHAN', 33, 20, 12, pale, {font:sans, weight:700});
+  txt(c, s.day + ' / ' + s.date, 227, 20, 11, soft, right);
+  for (const [x,y,r] of [[25,64,3],[32,119,2],[210,76,2],[205,151,3]]) star(x,y,r);
+  for (const [x,y] of [[18,92],[31,155],[204,100],[217,136]]) dot(c,x,y,1,soft);
+  dot(c, cx, cy, 59, dial);
+  circle(cx, cy, 69, grid);
+  circle(cx, cy, 59, lilac);
+  for (let i = 0; i < 60; i++) {
+    const major = i % 5 === 0;
+    radialLine(i * Math.PI / 30, major ? 50 : 54, 57, major ? pale : grid, major ? 2 : 1);
+  }
+  for (const [a, numeral] of [[0,'12'],[Math.PI/2,'3'],[Math.PI,'6'],[3*Math.PI/2,'9']]) {
+    const [x,y] = xy(a, 41);
+    txt(c,numeral,x,y+4,11,soft,center);
+  }
+  const [hour, minute] = s.time.split(':').map(Number);
+  const hourA = (hour % 12 + minute/60) * Math.PI / 6;
+  const minuteA = minute * Math.PI / 30;
+  radialLine(hourA, -4, 27, lilac, 4);
+  radialLine(minuteA, -6, 43, pale, 2);
+  dot(c, cx, cy, 4, blush);
+  const [mx, my] = xy(s.phase * Math.PI / 30, 69);
+  dot(c, Math.round(mx), Math.round(my), 4, blush);
+  dot(c, Math.round(mx)+1, Math.round(my)-1, 2, night);
+
+  txt(c, s.time, 120, 200, 25, pale, {font:mono, weight:700, align:'center'});
+  line(c, 13, 210, 227, 210, grid);
+  line(c, 120, 221, 120, 275, grid);
+  for (const [x,name,temp,humidity] of [
+    [15,'INDOOR',s.indoor,s.ih],[133,'OUTDOOR',s.outdoor,s.oh]
+  ]) {
+    txt(c, name, x, 228, 11, lilac, {font:sans, weight:700});
+    txt(c, temp + '°C', x, 253, 24, pale, {font:sans, weight:600});
+    txt(c, 'RH ' + humidity + '%', x, 274, 14, soft, {font:mono});
+  }
+  line(c, 13, 286, 227, 286, grid);
+  for (let i = 0; i < 3; i++) dot(c, 16 + 8*i, 302, 2,
+      (s.busy ? Math.floor(s.tick/3) % 3 === i : i === 0) ? blush : grid);
+  txt(c, s.busy ? 'SYNCING' : 'AUTO 60s', 44, 306, 11, soft, {font:mono});
+  txt(c, s.busy ? 'UPDATING' : 'REFRESH', 227, 306, 12, lilac, right);
+}
+    const faces=[
+      {name:'等压线',en:'Isobar',draw:drawIsobar,palette:['#142f2b','#304b3e','#83a980','#dcf58a'],
+        desc:'墨绿等值线围住一枚荧光定位点。大字时间落在地图下方，室内外读数分列两侧，一眼就能对照。',
+        motion:'定位点脉冲 · 采样回波'},
+      {name:'潮汐电台',en:'Tidal FM',draw:drawTidal,palette:['#193ba0','#142a6b','#f4f2dc','#ffbd57'],
+        desc:'把一分钟铺成一条调谐刻度。钴蓝面板上的七段数字报时，琥珀色指针走到尽头就开始下一分钟。',
+        motion:'逐秒调谐 · 短程回摆'},
+      {name:'山居像素',en:'Pixel Ridge',draw:drawRidge,palette:['#203f39','#7caa8e','#e6edd2','#e4aa71'],
+        desc:'一座山屋藏在层叠的松林里。点阵时钟悬在晨空，温湿度收在山脚，山景常驻，只让云和飞鸟轻轻动。',
+        motion:'两像素云移 · 三帧振翅'},
+      {name:'日历活字',en:'Almanac',draw:drawAlmanac,palette:['#fff0d4','#332b25','#a73124','#d6bfa2'],
+        desc:'奶油色纸页配朱红装订边。时间像一行放大的活字，室内外读数按表格排齐，点一下底部印章即可采样。',
+        motion:'秒字落位 · 刷新盖印'},
+      {name:'月相轨道',en:'Lunar Dial',draw:drawLunar,palette:['#231d38','#625271','#c1a7e6','#f0bcbd'],
+        desc:'以淡紫色指针读时，让一弯小月亮沿外圈数秒。数字时间与温湿度留在下半屏，夜里也能直接读数。',
+        motion:'弯月步进 · 三点采样灯'}
+    ];
+    const samples=[
+      ['23.6','48.2','18','62'],['23.8','48.6','19','60'],['24.1','49.3','20','58'],
+      ['23.9','49.0','19','59'],['23.5','48.1','17','64'],['23.3','47.6','16','65']
+    ];
+    const $=id=>document.getElementById(id);
+    const pad=n=>String(n).padStart(2,'0');
+    const clockFormat=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Shanghai',hourCycle:'h23',
+      hour:'2-digit',minute:'2-digit',second:'2-digit',month:'2-digit',day:'2-digit',weekday:'short'});
+    function clock(now){
+      const p=Object.fromEntries(clockFormat.formatToParts(now).map(v=>[v.type,v.value]));
+      return {time:p.hour+':'+p.minute,date:p.month+'.'+p.day,day:p.weekday.toUpperCase(),phase:+p.second};
+    }
+    function icon(canvas,name){
+      const size=name==='brand'?21:17;
+      canvas.width=canvas.height=size*2;canvas.style.width=canvas.style.height=size+'px';
+      const c=canvas.getContext('2d');c.scale(2*size/20,2*size/20);
+      c.lineWidth=1.7;c.lineJoin='round';c.lineCap='round';
+      c.strokeStyle=name==='brand'?'#d4ea82':name==='refresh'?'#fff':'#22382c';
+      function path(points){
+        c.beginPath();points.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.stroke();
+      }
+      if(name==='brand'){
+        for(let i=0;i<3;i++)path([[2,7+i*3.8],[8,7+i*3.8],[10.6,4+i*3.8],[17,4+i*3.8]]);
+      }else if(name==='shuffle'){
+        path([[2,5],[5,5],[8,8]]);path([[11,12],[14,15],[18,15]]);path([[15,12],[18,15],[15,18]]);
+        path([[2,15],[5,15],[14,5],[18,5]]);path([[15,2],[18,5],[15,8]]);
+      }else if(name==='refresh'){
+        c.beginPath();c.arc(10,10,6.3,-.4,Math.PI*1.45);c.stroke();path([[10.5,2],[14,4],[11,7]]);
+      }else if(name==='pause'){
+        rect(c,5.5,4,3,12,'#22382c');rect(c,11.5,4,3,12,'#22382c');
+      }else{
+        c.fillStyle='#22382c';c.beginPath();c.moveTo(5,3);c.lineTo(16,10);c.lineTo(5,17);c.closePath();c.fill();
+      }
+    }
+    document.querySelectorAll('[data-icon]').forEach(el=>icon(el,el.dataset.icon));
+
+    // Each card shows a cropped detail of its own watchface, with a fixed reference time.
+    const reference={time:'10:28',date:'12.05',day:'SAT',indoor:'23.6',ih:'48.2',outdoor:'18',oh:'62',
+      busy:false,phase:34,tick:8,loading:0,subsecond:4};
+    function cardArt(canvas,i){
+      const g=canvas.getContext('2d'), W=canvas.width,H=canvas.height;
+      const sheet=document.createElement('canvas');sheet.width=240;sheet.height=320;
+      const f=sheet.getContext('2d');faces[i].draw(f,reference);g.imageSmoothingEnabled=i!==2;
+      if(i===0){
+        g.drawImage(sheet,0,34,240,73,0,0,W,H);
+        line(g,19,10,19,23,'#dcf58a');line(g,12,17,26,17,'#dcf58a');
+      }else if(i===1){
+        g.fillStyle='#193ba0';g.fillRect(0,0,W,H);
+        g.drawImage(sheet,21,39,193,69,10,4,185,66);
+        g.drawImage(sheet,14,132,211,28,0,72,W,28);
+        for(let k=0;k<6;k++)rect(g,232+k*9,60-5*k,4,10+5*k,'#ffbd57');
+      }else if(i===2){
+        g.drawImage(sheet,0,80,240,94,0,0,W,H);
+      }else if(i===3){
+        rect(g,0,0,W,H,'#fff0d4');
+        g.drawImage(sheet,0,0,240,21,0,0,W,21);
+        txt(g,'10:28',11,87,68,'#332b25',{font:'Georgia, serif',weight:700});
+        line(g,194,38,311,38,'#a73124',2);
+        txt(g,'SATURDAY',195,58,16,'#a73124',{font:mono,weight:700});
+        txt(g,'12 / 05',195,81,20,'#332b25',{font:'Georgia, serif'});
+      }else{
+        rect(g,0,0,W,H,'#231d38');
+        g.drawImage(sheet,39,33,164,142,3,-26,176,151);
+        for(const [x,y,r] of [[224,65,3],[281,20,3],[192,29,2],[291,76,2]]){
+          line(g,x-r,y,x+r,y,'#b9adca');line(g,x,y-r,x,y+r,'#b9adca');
+        }
+        dot(g,245,49,13,'#c1a7e6');dot(g,251,45,12,'#231d38');
+      }
+    }
+    faces.forEach((face,i)=>{
+      const card=document.createElement('button');card.type='button';card.className='card';
+      card.setAttribute('aria-label','选择'+face.name);card.setAttribute('aria-pressed','false');
+      card.innerHTML='<canvas class="card-art" width="330" height="100" aria-hidden="true"></canvas>'+
+        '<span class="card-label"><span class="card-name"><span class="card-num">'+pad(i+1)+'</span>'+face.name+
+        '</span><span class="selected-mark" aria-hidden="true">✓</span></span>';
+      cardArt(card.querySelector('canvas'),i);$('cards').append(card);
+      card.addEventListener('click',()=>{
+        selectFace(i);
+        if(matchMedia('(max-width:665px)').matches)document.querySelector('.stage').scrollIntoView({block:'start'});
+      });
+    });
+
+    const buffer=document.createElement('canvas');buffer.width=240;buffer.height=320;
+    const painter=buffer.getContext('2d',{willReadFrequently:true,alpha:false});
+    const display=$('screen').getContext('2d',{alpha:false});
+    const overlay=$('damage').getContext('2d');
+    const lastPixels=new Uint16Array(240*320);
+    let full=true, overlayUntil=0, lastFrame='', lastAlt='';
+    // The browser composes a reference frame offscreen. Only changed RGB565 tiles
+    // are copied to the visible panel. This illustrates redraw area, not SPI latency.
+    function commitFrame(showDamage){
+      const image=painter.getImageData(0,0,240,320),data=image.data;
+      const cols=30,rows=40,dirty=new Uint8Array(cols*rows);
+      for(let y=0;y<320;y++)for(let x=0;x<240;x++){
+        const i=y*240+x,b=i*4;
+        const r=data[b]>>3,g=data[b+1]>>2,bl=data[b+2]>>3,v=(r<<11)|(g<<5)|bl;
+        if(!full && v===lastPixels[i])continue;
+        lastPixels[i]=v;dirty[(y>>3)*cols+(x>>3)]=1;
+      }
+      if(!full && !dirty.includes(1))return;
+      // Expand each 5/6-bit channel to its display value before copying a dirty strip.
+      function strip(x,y,w,h){
+        for(let dy=0;dy<h;dy++)for(let dx=0;dx<w;dx++){
+          const i=(y+dy)*240+x+dx,b=i*4,v=lastPixels[i],r=v>>11,g=(v>>5)&63,bl=v&31;
+          data[b]=(r<<3)|(r>>2);data[b+1]=(g<<2)|(g>>4);data[b+2]=(bl<<3)|(bl>>2);
+        }
+        display.putImageData(image,0,0,x,y,w,h);
+      }
+      if(showDamage){overlay.clearRect(0,0,240,320);overlayUntil=performance.now()+400}
+      if(full){strip(0,0,240,320);full=false;return}
+      for(let ty=0;ty<rows;ty++){
+        for(let tx=0;tx<cols;){
+          if(!dirty[ty*cols+tx]){tx++;continue}
+          const start=tx++;
+          while(tx<cols&&dirty[ty*cols+tx])tx++;
+          const x=start*8,y=ty*8,w=(tx-start)*8;strip(x,y,w,8);
+          if(showDamage){
+            overlay.fillStyle='rgba(255,159,61,.23)';overlay.fillRect(x,y,w,8);
+            overlay.strokeStyle='#ff963f';overlay.lineWidth=1;overlay.strokeRect(x+.5,y+.5,w-1,7);
+          }
+        }
+      }
+    }
+    const motionPref=matchMedia('(prefers-reduced-motion: reduce)');
+    let selected=0,sampleIndex=0,paused=motionPref.matches,pauseAt=Date.now(),manualMotion=false;
+    let busySince=null,nextAuto=Date.now()+60000,updated=false,drawPile=[];
+    function updateUI(){
+      $('pause').setAttribute('aria-pressed',String(paused));
+      $('pause').querySelector('span').textContent=paused?'继续动效':'暂停动效';
+      icon($('pause').querySelector('canvas'),paused?'play':'pause');
+      const busy=busySince!==null;
+      $('refresh').disabled=busy;$('screen-refresh').disabled=busy;
+      $('refresh').querySelector('span').textContent=busy?'刷新中…':'模拟刷新';
+      $('feedback').textContent=busy?'正在采集模拟数据…':paused?'动效已暂停 · 时分照常更新':
+        (updated?'模拟读数已更新':'模拟数据')+' · 每 60 秒自动采样';
+    }
+    function startRefresh(){
+      if(busySince!==null)return;
+      busySince=Date.now();updateUI();render();
+    }
+    function render(){
+      if(document.hidden)return;
+      const now=Date.now();
+      if(busySince===null && now>=nextAuto){busySince=now;updateUI()}
+      if(busySince!==null && now-busySince>=1600){
+        sampleIndex=(sampleIndex+1)%samples.length;busySince=null;nextAuto=now+60000;updated=true;updateUI();
+      }
+      if(overlayUntil && performance.now()>=overlayUntil){overlay.clearRect(0,0,240,320);overlayUntil=0}
+      const t=clock(now),anim=paused?pauseAt:now;
+      const [indoor,ih,outdoor,oh]=samples[sampleIndex];
+      const s={...t,indoor,ih,outdoor,oh,busy:busySince!==null,phase:paused?clock(pauseAt).phase:t.phase,
+        tick:Math.floor(anim/125)%24,subsecond:paused?7:Math.floor((now%1000)/125),
+        loading:busySince===null||paused?0.5:Math.min(1,(now-busySince)/1600)};
+      const signature=[selected,t.time,t.day,t.date,s.phase,s.tick,s.subsecond,s.busy,s.busy?s.loading:0,sampleIndex].join('|');
+      if(lastFrame===signature && !full)return;
+      lastFrame=signature;
+      painter.save();faces[selected].draw(painter,s);painter.restore();
+      commitFrame($('inspect').checked);
+      const alt=faces[selected].name+'，武汉 '+t.time+'，室内 '+indoor+' 摄氏度、湿度 '+ih+'%，室外 '+outdoor+' 摄氏度、湿度 '+oh+'%。';
+      if(alt!==lastAlt){$('screen').setAttribute('aria-label',alt);lastAlt=alt}
+    }
+    function selectFace(i){
+      selected=(i+faces.length)%faces.length;const face=faces[selected];
+      $('index').textContent=pad(selected+1);$('title').textContent=face.name;
+      $('english').textContent=face.en;$('desc').textContent=face.desc;$('motion').textContent=face.motion;
+      $('swatches').replaceChildren(...face.palette.map(color=>{
+        const chip=document.createElement('span');chip.style.backgroundColor=color;chip.title=color;return chip;
+      }));
+      $('swatches').setAttribute('aria-label',face.palette.join('、'));
+      Array.from($('cards').children).forEach((card,k)=>card.setAttribute('aria-pressed',String(k===selected)));
+      overlay.clearRect(0,0,240,320);full=true;render();
+    }
+    function randomFace(){
+      if(!drawPile.length || (drawPile.length===1&&drawPile[0]===selected)){
+        drawPile=faces.map((_,i)=>i).filter(i=>i!==selected);
+      }
+      const choices=drawPile.filter(i=>i!==selected);
+      const pick=choices[Math.floor(Math.random()*choices.length)];
+      drawPile.splice(drawPile.indexOf(pick),1);selectFace(pick);
+    }
+    function setPaused(value){
+      paused=value;pauseAt=Date.now();updateUI();render();
+    }
+    $('pause').addEventListener('click',()=>{manualMotion=true;setPaused(!paused)});
+    motionPref.addEventListener('change',e=>{if(!manualMotion)setPaused(e.matches)});
+    $('inspect').addEventListener('change',()=>{overlay.clearRect(0,0,240,320);overlayUntil=0});
+    $('prev').addEventListener('click',()=>selectFace(selected-1));
+    $('next').addEventListener('click',()=>selectFace(selected+1));
+    $('shuffle').addEventListener('click',randomFace);
+    $('refresh').addEventListener('click',startRefresh);$('screen-refresh').addEventListener('click',startRefresh);
+    document.addEventListener('keydown',e=>{
+      if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.target.tagName==='INPUT')return;
+      if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();selectFace(selected+(e.key==='ArrowLeft'?-1:1))}
+    });
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()});
+    updateUI();selectFace(0);setInterval(render,125);
+  </script>
+</body>
+</html>

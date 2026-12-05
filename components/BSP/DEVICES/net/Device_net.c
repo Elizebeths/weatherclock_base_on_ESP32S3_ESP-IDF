@@ -15,7 +15,7 @@
 #include <sys/socket.h>
 
 static const char *TAG = "wifi station";
-EventGroupHandle_t s_wifi_event_group;
+EventGroupHandle_t s_wifi_event_group;// bit0: connected, bit1: fail, bit2: manual refresh, bit3: fetching
 
 static void event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data)
 {
