@@ -18,28 +18,138 @@
 
 #define APP_NET_REFRESH_BIT             BIT2
 #define APP_NET_FETCHING_BIT            BIT3
-#define APP_MANUAL_REFRESH_COOLDOWN_US  (10LL * 1000000LL)
+#define APP_WEATHER_FRESH_US            (15LL * 1000000LL)
+#define APP_REFRESH_RETRY_GUARD_US      (1000LL * 1000LL)
+#define APP_SENSOR_NUDGE_MIN_US         (2000LL * 1000LL)
+#define APP_NET_WIFI_TIMEOUT_MS         6000U
+#define APP_REFRESH_MIN_FEEDBACK_MS     450U
 
-/* 初值为 0，首次手动刷新可以立即触发。 */
-static int64_t s_manual_refresh_until_us = 0;
+/* 保护刷新状态快照在 UI 任务与网络任务间的跨核读写。 */
+static portMUX_TYPE s_refresh_lock = portMUX_INITIALIZER_UNLOCKED;
+
+/* 数据新鲜度窗口（成功同步后更新）与失败后极短防连点保护窗口。 */
+static int64_t s_weather_fresh_until_us = 0;
+static int64_t s_retry_guard_until_us = 0;
+static int64_t s_sensor_nudge_until_us = 0;
+static uint32_t s_refresh_seq = 0;
+static app_refresh_err_t s_refresh_last_err = APP_REFRESH_ERR_NONE;
+static bool s_refresh_last_manual = false;
+static TaskHandle_t s_sensor_task = NULL;
+
+static void nudge_sensor_task_if_ready(int64_t now_us)
+{
+    TaskHandle_t task = NULL;
+    bool should_nudge = false;
+
+    taskENTER_CRITICAL(&s_refresh_lock);
+    if (s_sensor_task != NULL && now_us >= s_sensor_nudge_until_us)
+    {
+        s_sensor_nudge_until_us = now_us + APP_SENSOR_NUDGE_MIN_US;
+        task = s_sensor_task;
+        should_nudge = true;
+    }
+    taskEXIT_CRITICAL(&s_refresh_lock);
+
+    if (should_nudge)
+        xTaskNotifyGive(task);
+}
+
+static void publish_refresh_result(app_refresh_err_t err, bool is_manual)
+{
+    const int64_t now_us = esp_timer_get_time();
+
+    taskENTER_CRITICAL(&s_refresh_lock);
+    s_refresh_last_err = err;
+    s_refresh_last_manual = is_manual;
+    if (err == APP_REFRESH_ERR_NONE)
+    {
+        /* 无论自动还是手动同步成功，均更新天气数据的新鲜度窗口。 */
+        s_weather_fresh_until_us = now_us + APP_WEATHER_FRESH_US;
+        s_retry_guard_until_us = 0;
+    }
+    else
+    {
+        /* 失败时不长锁按钮：清空新鲜度，仅留极短防误触保护，随时允许重试。 */
+        s_weather_fresh_until_us = 0;
+        s_retry_guard_until_us = now_us + APP_REFRESH_RETRY_GUARD_US;
+    }
+    ++s_refresh_seq;
+    taskEXIT_CRITICAL(&s_refresh_lock);
+}
 
 bool app_refresh_in_progress(void)
 {
-    if (esp_timer_get_time() < s_manual_refresh_until_us)
-        return true;
+    if (s_wifi_event_group == NULL)
+        return false;
 
     const EventBits_t bits = xEventGroupGetBits(s_wifi_event_group);
     return (bits & (APP_NET_REFRESH_BIT | APP_NET_FETCHING_BIT)) != 0;
 }
 
-void app_request_refresh(void)
+void app_get_refresh_status(app_refresh_status_t *out)
 {
-    if (app_refresh_in_progress())
+    if (out == NULL)
         return;
 
-    /* 只有本次点击被接受时才开始计时，连续点击不会延长冷却。 */
-    s_manual_refresh_until_us = esp_timer_get_time() + APP_MANUAL_REFRESH_COOLDOWN_US;
+    const int64_t now_us = esp_timer_get_time();
+    const EventBits_t bits = (s_wifi_event_group != NULL) ? xEventGroupGetBits(s_wifi_event_group) : 0;
+
+    int64_t fresh_until_us = 0;
+    uint32_t seq = 0;
+    app_refresh_err_t last_err = APP_REFRESH_ERR_NONE;
+    bool last_manual = false;
+
+    taskENTER_CRITICAL(&s_refresh_lock);
+    fresh_until_us = s_weather_fresh_until_us;
+    seq = s_refresh_seq;
+    last_err = s_refresh_last_err;
+    last_manual = s_refresh_last_manual;
+    taskEXIT_CRITICAL(&s_refresh_lock);
+
+    out->in_progress = (bits & (APP_NET_REFRESH_BIT | APP_NET_FETCHING_BIT)) != 0;
+    out->is_fresh = ((bits & WIFI_CONNECTED_BIT) != 0) && (now_us < fresh_until_us);
+    out->last_manual = last_manual;
+    out->event_seq = seq;
+    out->last_err = last_err;
+}
+
+app_refresh_req_result_t app_request_refresh(void)
+{
+    if (s_wifi_event_group == NULL)
+        return APP_REFRESH_REQ_DEBOUNCED;
+
+    const EventBits_t bits = xEventGroupGetBits(s_wifi_event_group);
+    if ((bits & (APP_NET_REFRESH_BIT | APP_NET_FETCHING_BIT)) != 0)
+        return APP_REFRESH_REQ_IN_PROGRESS;
+
+    const int64_t now_us = esp_timer_get_time();
+    const bool wifi_connected = (bits & WIFI_CONNECTED_BIT) != 0;
+    app_refresh_req_result_t result = APP_REFRESH_REQ_STARTED;
+
+    taskENTER_CRITICAL(&s_refresh_lock);
+    if (wifi_connected && now_us < s_weather_fresh_until_us)
+    {
+        result = APP_REFRESH_REQ_FRESH;
+    }
+    else if (now_us < s_retry_guard_until_us)
+    {
+        result = APP_REFRESH_REQ_DEBOUNCED;
+    }
+    taskEXIT_CRITICAL(&s_refresh_lock);
+
+    if (result == APP_REFRESH_REQ_FRESH)
+    {
+        /* 外网数据仍新鲜时不发 HTTP 请求，但可顺手刷新一次本地 DHT20（带 2s 保护）。 */
+        nudge_sensor_task_if_ready(now_us);
+        return APP_REFRESH_REQ_FRESH;
+    }
+
+    if (result != APP_REFRESH_REQ_STARTED)
+        return result;
+
+    nudge_sensor_task_if_ready(now_us);
     xEventGroupSetBits(s_wifi_event_group, APP_NET_REFRESH_BIT);
+    return APP_REFRESH_REQ_STARTED;
 }
 
 /* 单元素队列只保留最新快照；生产者覆盖写入，显示任务接收时复制数据。 */
@@ -213,45 +323,151 @@ static void ui_task(void *arg)
 
 static void sensor_task(void *arg)
 {
+    (void)arg;
     app_sensor_init();
-    TickType_t last_wake = xTaskGetTickCount();
     for (;;)
     {
+        const int64_t now_us = esp_timer_get_time();
+        taskENTER_CRITICAL(&s_refresh_lock);
+        s_sensor_nudge_until_us = now_us + APP_SENSOR_NUDGE_MIN_US;
+        taskEXIT_CRITICAL(&s_refresh_lock);
+
         sensor_sample_t sample;
         /* 失败时不发布数据，显示任务继续保留此前的有效读数。 */
         if (app_sensor_poll(&sample))
             xQueueOverwrite(s_sensor_queue, &sample);
-        xTaskDelayUntil(&last_wake, pdMS_TO_TICKS(APP_SENSOR_PERIOD_MS));
+
+        /* 支持定时采集，也允许手动刷新时提前唤醒做一次本地采样。 */
+        (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(APP_SENSOR_PERIOD_MS));
     }
 }
 
 static void net_task(void *arg)
 {
-    /* 启动时由 app_init() 调用一次，异步连接 Wi-Fi。 */
-    //app_net_init();
+    (void)arg;
+    /* 避免后台无网定时重试每 5 秒重复触发 UI 断网动画；手动刷新不受此标志限制。 */
+    bool wifi_fail_reported = false;
+
     for (;;)
     {
-        // 判断网络连接状态，等待连接结果
-        EventBits_t bits = xEventGroupWaitBits(s_wifi_event_group, WIFI_CONNECTED_BIT | WIFI_FAIL_BIT, pdFALSE, pdFALSE, portMAX_DELAY);
+        EventBits_t bits = xEventGroupWaitBits(
+            s_wifi_event_group,
+            WIFI_CONNECTED_BIT | WIFI_FAIL_BIT | APP_NET_REFRESH_BIT,
+            pdFALSE,
+            pdFALSE,
+            portMAX_DELAY);
+
+        const bool manual = (bits & APP_NET_REFRESH_BIT) != 0;
+
+        /* 1. Wi-Fi 未连接时的处理路径 */
         if ((bits & WIFI_CONNECTED_BIT) == 0)
         {
-            vTaskDelay(pdMS_TO_TICKS(APP_NET_RETRY_MS));
-            app_net_reconnect();
-            continue;
+            if (manual)
+            {
+                const int64_t start_us = esp_timer_get_time();
+                xEventGroupSetBits(s_wifi_event_group, APP_NET_FETCHING_BIT);
+                ESP_LOGI("net", "Manual weather refresh started (reconnecting Wi-Fi)");
+
+                /* 若此前已处于失败态则主动发起重连；若连接正在进行中则直接等待其结果。 */
+                if ((xEventGroupGetBits(s_wifi_event_group) & WIFI_FAIL_BIT) != 0)
+                    app_net_reconnect();
+
+                bits = xEventGroupWaitBits(
+                    s_wifi_event_group,
+                    WIFI_CONNECTED_BIT | WIFI_FAIL_BIT,
+                    pdFALSE,
+                    pdFALSE,
+                    pdMS_TO_TICKS(APP_NET_WIFI_TIMEOUT_MS));
+
+                if ((bits & WIFI_CONNECTED_BIT) == 0)
+                {
+                    const int64_t elapsed_ms = (esp_timer_get_time() - start_us) / 1000;
+                    if (elapsed_ms < (int64_t)APP_REFRESH_MIN_FEEDBACK_MS)
+                        vTaskDelay(pdMS_TO_TICKS((uint32_t)(APP_REFRESH_MIN_FEEDBACK_MS - elapsed_ms)));
+
+                    ESP_LOGW("net", "Manual weather refresh failed (wifi)");
+                    wifi_fail_reported = true;
+                    /* 先发布失败结果再清刷新位，确保 UI 无缝切入失败动效。 */
+                    publish_refresh_result(APP_REFRESH_ERR_WIFI_FAIL, true);
+                    xEventGroupClearBits(s_wifi_event_group, APP_NET_REFRESH_BIT | APP_NET_FETCHING_BIT);
+                    continue;
+                }
+            }
+            else
+            {
+                if ((bits & WIFI_FAIL_BIT) != 0)
+                {
+                    if (!wifi_fail_reported)
+                    {
+                        wifi_fail_reported = true;
+                        ESP_LOGW("net", "Wi-Fi connection failed");
+                        publish_refresh_result(APP_REFRESH_ERR_WIFI_FAIL, false);
+                    }
+
+                    const EventBits_t wake = xEventGroupWaitBits(
+                        s_wifi_event_group,
+                        WIFI_CONNECTED_BIT | APP_NET_REFRESH_BIT,
+                        pdFALSE,
+                        pdFALSE,
+                        pdMS_TO_TICKS(APP_NET_RETRY_MS));
+
+                    if ((wake & (WIFI_CONNECTED_BIT | APP_NET_REFRESH_BIT)) == 0)
+                        app_net_reconnect();
+                }
+                continue;
+            }
         }
 
-        const EventBits_t refresh_bits = xEventGroupSetBits(s_wifi_event_group, APP_NET_FETCHING_BIT);
-        const bool manual = (refresh_bits & APP_NET_REFRESH_BIT) != 0;
+        /* Wi-Fi 已连接，复位一次性断网提示标记。 */
+        wifi_fail_reported = false;
 
-        if (manual)     ESP_LOGI("net", "Manual weather refresh started");                              // 主动刷新
+        /* 2. Wi-Fi 已连接，发起天气与时间数据拉取 */
+        const int64_t start_us = esp_timer_get_time();
+        const EventBits_t refresh_bits = xEventGroupSetBits(s_wifi_event_group, APP_NET_FETCHING_BIT);
+        const bool is_manual = manual || ((refresh_bits & APP_NET_REFRESH_BIT) != 0);
+
+        if (is_manual)
+            ESP_LOGI("net", "Manual weather refresh started");
 
         app_net_sample_t sample;
         const bool success = app_net_update(&sample);
-        if (success)    xQueueOverwrite(s_net_queue, &sample);
-        if (manual)     ESP_LOGI("net", "Manual weather refresh %s", success ? "succeeded" : "failed"); // 主动刷新结果
+        if (success)
+        {
+            xQueueOverwrite(s_net_queue, &sample);
+            if (is_manual)
+            {
+                const int64_t elapsed_ms = (esp_timer_get_time() - start_us) / 1000;
+                if (elapsed_ms < (int64_t)APP_REFRESH_MIN_FEEDBACK_MS)
+                    vTaskDelay(pdMS_TO_TICKS((uint32_t)(APP_REFRESH_MIN_FEEDBACK_MS - elapsed_ms)));
+                ESP_LOGI("net", "Manual weather refresh succeeded");
+            }
+            publish_refresh_result(APP_REFRESH_ERR_NONE, is_manual);
+        }
+        else
+        {
+            /* 若拉取中途发生 Wi-Fi 掉线则归因为 Wi-Fi 失败，否则归因为数据获取失败。 */
+            const bool wifi_up = (xEventGroupGetBits(s_wifi_event_group) & WIFI_CONNECTED_BIT) != 0;
+            const app_refresh_err_t err = wifi_up ? APP_REFRESH_ERR_DATA_FAIL : APP_REFRESH_ERR_WIFI_FAIL;
+            if (!wifi_up)
+                wifi_fail_reported = true;
+
+            const int64_t elapsed_ms = (esp_timer_get_time() - start_us) / 1000;
+            if (elapsed_ms < (int64_t)APP_REFRESH_MIN_FEEDBACK_MS)
+                vTaskDelay(pdMS_TO_TICKS((uint32_t)(APP_REFRESH_MIN_FEEDBACK_MS - elapsed_ms)));
+
+            ESP_LOGW("net", "%s weather refresh failed (%s)",
+                     is_manual ? "Manual" : "Auto",
+                     err == APP_REFRESH_ERR_WIFI_FAIL ? "wifi" : "data");
+            publish_refresh_result(err, is_manual);
+        }
 
         xEventGroupClearBits(s_wifi_event_group, APP_NET_REFRESH_BIT | APP_NET_FETCHING_BIT);
-        xEventGroupWaitBits(s_wifi_event_group, WIFI_FAIL_BIT | APP_NET_REFRESH_BIT, pdFALSE, pdFALSE, pdMS_TO_TICKS(success ? APP_NET_PERIOD_MS : APP_NET_RETRY_MS));
+        xEventGroupWaitBits(
+            s_wifi_event_group,
+            WIFI_FAIL_BIT | APP_NET_REFRESH_BIT,
+            pdFALSE,
+            pdFALSE,
+            pdMS_TO_TICKS(success ? APP_NET_PERIOD_MS : APP_NET_RETRY_MS));
     }
 }
 
@@ -273,7 +489,7 @@ void app_init(void)
     BaseType_t ret = xTaskCreate(ui_task, "ui", APP_UI_STACK_BYTES, NULL, APP_UI_PRIORITY, NULL);
     ESP_ERROR_CHECK(ret == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 
-    ret = xTaskCreate(sensor_task, "sensor", APP_SENSOR_STACK_BYTES, NULL, APP_SENSOR_PRIORITY, NULL);
+    ret = xTaskCreate(sensor_task, "sensor", APP_SENSOR_STACK_BYTES, NULL, APP_SENSOR_PRIORITY, &s_sensor_task);
     ESP_ERROR_CHECK(ret == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 
     ret = xTaskCreate(net_task, "net", APP_NET_STACK_BYTES, NULL, APP_NET_PRIORITY, NULL);
