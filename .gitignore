@@ -14,5 +14,17 @@ compile_commands.json
 # Editor and Python temporary files
 .vscode/
 .idea/
+.cache/
 __pycache__/
 *.pyc
+*.tmp
+*.log
+*.swp
+*.swo
+*~
+
+# Local scaffolding, prototypes & raw recording scratch (keep docs/media/*.gif for README)
+tools/gif_recorder/
+prototypes/
+*.rgb
+*.mov

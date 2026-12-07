@@ -2,6 +2,22 @@
 
 基于 **ESP32-S3 + ESP-IDF** 的天气时钟项目，使用 ILI9341 彩屏显示室内温湿度、网络天气和时间。代码按应用、设备驱动、硬件适配和配置分层，便于修改接线、替换屏幕或扩展功能。
 
+## 界面演示
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/media/demo_pet_mood.gif" width="220" alt="日常微动效与情绪联动"></td>
+    <td align="center"><img src="docs/media/demo_refresh_angry.gif" width="220" alt="手动刷新与生气彩蛋"></td>
+    <td align="center"><img src="docs/media/demo_error_states.gif" width="220" alt="异常状态差异化反馈"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>日常微动效与情绪联动</b><br>待机眨眼、戳一戳、温湿度变色与数字滚动</td>
+    <td align="center"><b>手动刷新与生气/安抚彩蛋</b><br>同步动画、新鲜期 3 连点怒态与戳宠安抚</td>
+    <td align="center"><b>异常状态差异化反馈</b><br>Wi-Fi 失联摇头叹气 vs. 拉取失败弹跳告警</td>
+  </tr>
+</table>
+
+
 ## 当前功能
 
 - **室内温湿度**：通过 I²C 读取 DHT20，默认每 10 秒采样一次，支持 CRC 校验。
