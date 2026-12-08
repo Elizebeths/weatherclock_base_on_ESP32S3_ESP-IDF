@@ -3,7 +3,7 @@
  * @file    lcd_types.h
  * @brief   L1 显示模块公共类型：颜色、几何矩形与矩形运算
  *
- * @note    分层位置：L1（Devices/display）。仅依赖 Config/display_cfg.h 与
+ * @note    分层位置：L1（DEVICES/display）。仅依赖 CONFIG/display_cfg.h 与
  *          标准库；**不得出现任何 HAL / STM32 符号**，也**不再包含 board.h**
  *          ——旧链路 lcd_types.h → board.h → gpio/gpio_port.h 会把引脚层
  *          拖进显示类型层，现已被切断（几何的唯一事实来源是 display_cfg.h）。

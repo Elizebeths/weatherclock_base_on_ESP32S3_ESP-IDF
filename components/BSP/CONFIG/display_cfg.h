@@ -9,8 +9,8 @@
 
 /**
  * 面板控制器显存相对可见区的偏移（列/行）。
- * 240x320 模块为 0/0；170x320 模块需要行偏移 34（面板 RAM 240x320，
- * 可见区只有 170 列 x 320 行，上下各被遮挡 34 行）。
+ * 240x320 模块为 0/0；例如 170x320 模块需要列偏移 35（面板 RAM 240x320，
+ * 可见区只有 170 列 x 320 行，左右各被遮挡 35 列）。
  * 偏移在驱动层（panel_ili9341）的窗口设置里统一叠加，上层坐标永远是
  * 「可见区坐标」，换屏不影响任何绘制代码。
  */
@@ -22,10 +22,10 @@
  * ========================================================================== */
 
 /**
- * 条带缓冲行数。刷新时把脏区按本高度切成水平条带，逐条渲染并提交。
+ * 历史条带缓冲行数（迁移 LVGL 后未参与渲染，当前局部缓冲见 lvgl_display.c）。
  * RAM 开销 = DISPLAY_WIDTH * DISPLAY_STRIP_LINES * DISPLAY_BPP
- *   2 行 → 240 * 2 * 2 = 960 B（默认，适配 20 KB SRAM）
- *   4 行 → 1920 B；8 行 → 3840 B（须自行核对 SRAM 预算）
+ *   2 行 → 240 * 2 * 2 = 960 B
+ *   4 行 → 1920 B；8 行 → 3840 B
  */
 #define DISPLAY_STRIP_LINES 2U
 
@@ -48,7 +48,7 @@
 #define DISPLAY_BPP 2U /**< RGB565：每像素 2 字节 */
 
 /**
- * 单次 DMA 提交的字节上限。HAL SPI 的 DMA 传输长度为 uint16_t，
+ * 单次像素块提交的字节上限。底层 lcd_port_spi_tx_pixels() 的长度上限为 uint16_t，
  * 故必须 <= 65535；取 240 像素宽（480 B）的整数倍，保证分块落在像素边界上。
  *   128 * 480 = 61440 B
  */
@@ -61,7 +61,7 @@
 typedef char display_cfg_strip_nonzero[(DISPLAY_STRIP_LINES > 0U) ? 1 : -1];
 typedef char display_cfg_fill_nonzero[(DISPLAY_FILL_LINES > 0U) ? 1 : -1];
 typedef char display_cfg_dirty_nonzero[(DISPLAY_DIRTY_MAX > 0U) ? 1 : -1];
-/** 单块 DMA 提交上限（HAL SPI DMA 的 Size 为 uint16_t） */
+/** 单行像素字节数须不超过 uint16_t 上限（底层单次像素提交长度上限为 65535 B） */
 typedef char display_cfg_dma_block_fits_u16[(DISPLAY_WIDTH * DISPLAY_BPP <= 65535U) ? 1 : -1];
 
 #endif /* DISPLAY_CFG_H */

@@ -1,16 +1,12 @@
 #include "app_main.h"
 #include "app_config.h"
 #include "display/app_display.h"
-#include "display_cfg.h"
-#include "driver/gpio.h"
-#include "driver/spi_master.h"
 #include "esp_log.h"
 #include "esp_timer.h"
-#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
-#include "lvgl.h"
+#include "net/Device_net.h"
 #include "net/app_net.h"
 #include "sensor/app_sensor.h"
 #include <stdlib.h>
@@ -106,8 +102,11 @@ void app_get_refresh_status(app_refresh_status_t *out)
     last_manual = s_refresh_last_manual;
     taskEXIT_CRITICAL(&s_refresh_lock);
 
+    const bool wifi_connected = (bits & WIFI_CONNECTED_BIT) != 0;
+    out->wifi_connected = wifi_connected;
+    out->wifi_failed = (!wifi_connected) && ((bits & WIFI_FAIL_BIT) != 0);
     out->in_progress = (bits & (APP_NET_REFRESH_BIT | APP_NET_FETCHING_BIT)) != 0;
-    out->is_fresh = ((bits & WIFI_CONNECTED_BIT) != 0) && (now_us < fresh_until_us);
+    out->is_fresh = wifi_connected && (now_us < fresh_until_us);
     out->last_manual = last_manual;
     out->event_seq = seq;
     out->last_err = last_err;
@@ -156,135 +155,6 @@ app_refresh_req_result_t app_request_refresh(void)
 static QueueHandle_t s_sensor_queue;
 static QueueHandle_t s_net_queue;
 
-static spi_device_handle_t s_touch_spi;
-
-static void touch_debug_init(void)
-{
-    const gpio_config_t irq = {
-        .pin_bit_mask = 1ULL << GPIO_NUM_18,
-        .mode = GPIO_MODE_INPUT,
-        .pull_up_en = GPIO_PULLUP_ENABLE,
-    };
-    const spi_bus_config_t bus = {
-        .sclk_io_num = GPIO_NUM_12,
-        .mosi_io_num = GPIO_NUM_14,
-        .miso_io_num = GPIO_NUM_13,
-        .quadwp_io_num = -1,
-        .quadhd_io_num = -1,
-    };
-    const spi_device_interface_config_t device = {
-        .clock_speed_hz = 500000,
-        .mode = 0,
-        .spics_io_num = GPIO_NUM_17,
-        .queue_size = 1,
-    };
-
-    esp_err_t err = gpio_config(&irq);
-    if (err == ESP_OK)
-    {
-        err = spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_DISABLED);
-        if (err == ESP_OK)
-        {
-            err = spi_bus_add_device(SPI2_HOST, &device, &s_touch_spi);
-            if (err != ESP_OK)
-                spi_bus_free(SPI2_HOST);
-        }
-    }
-
-    ESP_LOGI("touch_test", "init=%s", esp_err_to_name(err));
-}
-
-static int touch_debug_read(uint8_t command)
-{
-    spi_transaction_t t = {
-        .flags = SPI_TRANS_USE_TXDATA | SPI_TRANS_USE_RXDATA,
-        .length = 24,
-        .tx_data = {command, 0, 0},
-    };
-
-    if (spi_device_polling_transmit(s_touch_spi, &t) != ESP_OK)
-        return -1;
-
-    return (((t.rx_data[1] << 8) | t.rx_data[2]) >> 3) & 0x0fff;
-}
-
-static void touch_indev_read(lv_indev_t *indev, lv_indev_data_t *data)
-{
-    if (gpio_get_level(GPIO_NUM_18) != 0)
-    {
-        data->state = LV_INDEV_STATE_RELEASED;
-        return;
-    }
-
-    /* 压力不足或 SPI 读失败时，保留上一轮的状态和坐标。 */
-    data->state = lv_indev_get_state(indev);
-
-    const int z1 = touch_debug_read(0xB0);
-    const int z2 = touch_debug_read(0xC0);
-    const int touch_level = (z1 < 0 || z2 < 0) ? -1 : 4095 + z1 - z2;
-
-    static int64_t next_log_us;
-    const int64_t now_us = esp_timer_get_time();
-    if (now_us >= next_log_us)
-    {
-        next_log_us = now_us + 250000;
-        ESP_LOGI("touch", "z1=%d z2=%d level=%d", z1, z2, touch_level);
-    }
-
-    if (touch_level < 400)
-        return;
-
-    const int raw_x = touch_debug_read(0xD0);
-    const int raw_y = touch_debug_read(0x90);
-
-    if (gpio_get_level(GPIO_NUM_18) != 0)
-    {
-        data->state = LV_INDEV_STATE_RELEASED;
-        return;
-    }
-
-    if (raw_x < 0 || raw_y < 0)
-        return;
-
-    const int raw_left = 565;
-    const int raw_right = 3570;
-    const int raw_top = 3604;
-    const int raw_bottom = 346;
-
-    /* 校准红点的横向范围是 20 到 219，纵向是 20 到 299。 */
-    const int x = 20 + (raw_x - raw_left) * 199 / (raw_right - raw_left);
-    const int y = 20 + (raw_top - raw_y) * 279 / (raw_top - raw_bottom);
-
-    data->point.x = LV_CLAMP(0, x, (int)DISPLAY_WIDTH - 1);
-    data->point.y = LV_CLAMP(0, y, (int)DISPLAY_HEIGHT - 1);
-    data->state = LV_INDEV_STATE_PRESSED;
-}
-
-static void touch_indev_init(void)
-{
-    if (s_touch_spi == NULL)
-        return;
-
-    /* 先完成一次转换，让触控芯片回到可检测按压的状态。 */
-    if (touch_debug_read(0x90) < 0)
-    {
-        ESP_LOGW("touch", "Initial SPI transfer failed");
-        return;
-    }
-
-    lv_indev_t *indev = lv_indev_create();
-    if (indev == NULL)
-    {
-        ESP_LOGW("touch", "Could not create LVGL input device");
-        return;
-    }
-
-    lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
-    lv_indev_set_display(indev, lv_display_get_default());
-    lv_indev_set_read_cb(indev, touch_indev_read);
-    ESP_LOGI("touch", "LVGL pointer ready");
-}
-
 static void ui_task(void *arg)
 {
     (void)arg;
@@ -295,8 +165,6 @@ static void ui_task(void *arg)
     bool has_net = false;
 
     app_display_init();
-    touch_debug_init();
-    touch_indev_init();
 
     for (;;)
     {

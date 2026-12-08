@@ -3,7 +3,7 @@
  * @file    dht20.c
  * @brief   L1 DHT20/AHT20 温湿度驱动实现（全部经 L0 的 i2c_port 访问总线）
  *
- * @note    分层位置：L1（Devices/sensor）。本文件不含任何 HAL / STM32 符号：
+ * @note    分层位置：L1（DEVICES/sensor）。本文件不含任何 HAL / STM32 符号：
  *          I2C 收发与超时由 i2c_port 承担，等待由 port_delay_ms 承担，
  *          时序与阈值来自 app_config.h，从机地址来自 board.h。
  *
@@ -20,8 +20,8 @@
  *   三级 · 小型开源：未使用
  *
  * 总线占用说明：i2c_port 的每次收发内部自带总线锁，函数返回即释放；
- *   本驱动的「等待转换」发生在两次事务之间，因此不持锁 —— 共用的 I2C1
- *   （未来的 CST816S 触摸）不会被 80 ms 的转换期挡住。
+ *   本驱动的「等待转换」发生在两次事务之间，因此不持锁 —— 共用 I2C0
+ *   的其他模块不会被 80 ms 的转换期挡住。
  ******************************************************************************
  */
 
@@ -151,7 +151,7 @@ uint8_t dht20_addr7(void) { return s_dht20_dev.addr7; }
  * ========================================================================== */
 
 static port_status_t dht20_ops_probe_(sensor_dev_t *dev) {
-  /* 多重试几次覆盖上电抖动；i2c_port_probe 内部只回 PORT_OK / PORT_TIMEOUT */
+  /* 多重试几次覆盖上电抖动；未就绪或加锁超时时会原样返回 PORT_ERROR / PORT_BUSY */
   return i2c_port_probe(dev->addr7, APP_DHT20_PROBE_TRIALS,
                         APP_I2C_TIMEOUT_MS);
 }
@@ -210,7 +210,7 @@ static port_status_t dht20_ops_read_(sensor_dev_t *dev, sensor_sample_t *out) {
   }
 
   /* ② 先按规格最短转换时间静默等待，再以固定步长轮询 busy 位。
-   *    等待期间不持有总线锁，共用 I2C1 的其他模块不受影响。
+   *    等待期间不持有总线锁，共用 I2C0 的其他模块不受影响。
    *    与旧实现相比：固定 500 ms → 典型 80 ms，且仍保留超时上限。 */
   port_delay_ms(APP_DHT20_CONVERT_MIN_MS);
   uint32_t waited_ms = APP_DHT20_CONVERT_MIN_MS;

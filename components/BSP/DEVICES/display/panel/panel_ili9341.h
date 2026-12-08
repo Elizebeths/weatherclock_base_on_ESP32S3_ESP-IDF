@@ -3,7 +3,7 @@
  * @file    panel_ili9341.h
  * @brief   L1 驱动层：ILI9341 面板驱动（初始化序列 / 窗口 / 像素提交）
  *
- * @note    分层位置：L1（Devices/display/panel）。只依赖 L0（lcd_port、
+ * @note    分层位置：L1（DEVICES/display/panel）。只依赖 L0（lcd_port、
  *          os_port）与 lcd_types；**不含任何 HAL / STM32 符号**。
  *          本层是「唯一把像素送上总线」的层：窗口（含面板显存偏移）在此收敛，
  *          上层坐标永远是可见区坐标。
@@ -29,16 +29,18 @@ extern "C" {
 
 /**
  * @brief 初始化面板驱动：准备互斥量，并初始化 L0 显示 Port
- * @retval LCD_OK        就绪
- * @retval LCD_ERR_STATE 底层显示 Port / 总线未就绪
+ * @retval LCD_OK       就绪
+ * @retval LCD_ERR_BUSY 底层显示 Port / 总线加锁超时
+ * @retval LCD_ERR_BUS  底层显示 Port / 总线初始化失败
  * @note  幂等；不包含复位与寄存器序列（见 panel_start）。
  */
 lcd_err_t panel_init(void);
 
 /**
  * @brief 执行面板上电时序：硬件复位 → 初始化序列表 → 打开显示
- * @retval LCD_OK      完成
- * @retval LCD_ERR_BUS 总线写入失败
+ * @retval LCD_OK        完成
+ * @retval LCD_ERR_STATE 尚未完成 panel_init() 初始化
+ * @retval LCD_ERR_BUS   总线写入失败
  * @note  不含清屏与背光：清屏与背光由设备层（lcd_dev）编排，
  *        以保证「上电不闪白屏」的顺序（先出图、后开背光）。
  * @note  阻塞，内部按序列表的延时等待，总耗时与旧驱动逐条一致。

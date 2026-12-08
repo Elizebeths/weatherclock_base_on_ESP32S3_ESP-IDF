@@ -3,7 +3,7 @@
  * @file    lcd_err.h
  * @brief   L1 显示模块统一错误码（中性，不含任何 HAL / STM32 类型）
  *
- * @note    分层位置：L1（Devices/display）。只依赖 stdint/stdbool。
+ * @note    分层位置：L1（DEVICES/display）。只依赖 stdint/stdbool。
  *          从旧 lcd_dev.c 中抽出，使「错误码」成为一个可被各子层独立包含的
  *          最小单元，避免为了一个枚举而拖入设备层实现。
  ******************************************************************************

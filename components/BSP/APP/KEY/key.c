@@ -21,7 +21,7 @@ uint8_t key_scan(uint8_t mode)
         key_boot = 1;
     }
 
-    // key_boot == 1表示允许检测，且检测到按键按下（高电平）
+    // key_boot == 1表示允许检测，且检测到按键按下（低电平，BOOT_PRES == 0）
     if (key_boot && (BOOT == BOOT_PRES)) {
         vTaskDelay(10);
         key_boot = 0;

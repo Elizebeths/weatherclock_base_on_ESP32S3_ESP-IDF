@@ -3,7 +3,7 @@
  * @file    ili9341_regs.h
  * @brief   ILI9341 命令码、参数与初始化序列表
  *
- * @note    分层位置：L1（Devices/display/panel）。纯数据声明，无依赖，
+ * @note    分层位置：L1（DEVICES/display/panel）。纯数据声明，无依赖，
  *          不含 HAL / STM32 符号。
  *
  * 与旧实现的差别：旧代码把「发哪条命令、发什么参数、等多少毫秒」的**顺序**

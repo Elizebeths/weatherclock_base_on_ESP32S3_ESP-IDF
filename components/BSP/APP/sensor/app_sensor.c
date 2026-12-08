@@ -4,7 +4,7 @@
  * @brief   L3 传感器业务实现：初始化、周期采集、结果日志
  *
  * @note    数据流：app_sensor → sensor.h（L1 统一抽象）→ sensor/dht20.c（型号实现）
- *          → bus/i2c_port（L0）→ HAL。本层不含任何硬件符号，也不自行延时 ——
+ *          → bus/i2c_port（L0）→ ESP-IDF 驱动。本层不含任何硬件符号，也不自行延时 ——
  *          转换等待已由 L1 承担。
  *
  * 型号无关性：本文件唯一提到型号的地方是 sensor_bind_()，换 SHT30 时
@@ -44,7 +44,7 @@ void app_sensor_log_sample(const sensor_sample_t *sample) {
   /* 量程已由 L1 校验（|t| <= 800），此处取绝对值不会溢出 */
   const uint32_t t_abs = (uint32_t)((t < 0) ? -t : t);
 
-  /* 整数打印避免依赖浮点 printf（nano.specs 下 %f 不可用） */
+  /* 整数定点打印，避免引入浮点格式化开销 */
   ESP_LOGI(TAG, "T=%s%u.%u C, RH=%u.%u %%", (t < 0) ? "-" : "", (unsigned)(t_abs / 10U), (unsigned)(t_abs % 10U), (unsigned)(h / 10U), (unsigned)(h % 10U));
 }
 

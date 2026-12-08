@@ -3,10 +3,10 @@
  * @file    sensor.h
  * @brief   L1 传感器模块统一抽象：设备句柄 + init / probe / read 函数表
  *
- * @note    分层位置：L1（Devices/sensor）。本文件不得出现任何 HAL / STM32 符号，
+ * @note    分层位置：L1（DEVICES/sensor）。本文件不得出现任何 HAL / STM32 符号，
  *          只依赖 L0 的中性接口（common/port.h 的状态码）。
  *          DHT20 是它的第一个实现；后续增补 SHT30 时只需新增
- *          Devices/sensor/sht30.c 并填一份 sensor_ops_t，
+ *          DEVICES/sensor/sht30.c 并填一份 sensor_ops_t，
  *          L2/L3 的调用代码一行不改。
  *
  * 适配来源
@@ -20,7 +20,7 @@
  *   三级 · 小型开源：未使用
  *
  * 为什么包装函数是 static inline：
- *   本层刻意只保留「一个公共头 + 各型号一个 .c」，与 lcd.h 的聚合门面保持一致，
+ *   本层刻意只保留「一个公共头 + 各型号一个 .c」，
  *   不额外引入 sensor.c 与对应的 stub。C99 下内联包装零开销，还省掉了每个调用点
  *   重复解引用的样板代码。静态设备在 init 时检查函数表，后续直接分派。
  ******************************************************************************
@@ -86,7 +86,7 @@ typedef struct {
   port_status_t (*init)(sensor_dev_t *dev);
   /** @brief 器件是否在线（应答地址） */
   port_status_t (*probe)(sensor_dev_t *dev);
-  /** @brief 触发一次测量并取回结果（阻塞至多 APP_DHT20_CONVERT_TIMEOUT_MS） */
+  /** @brief 触发一次测量并取回结果（阻塞等待转换完成，带超时上限） */
   port_status_t (*read)(sensor_dev_t *dev, sensor_sample_t *out);
 } sensor_ops_t;
 

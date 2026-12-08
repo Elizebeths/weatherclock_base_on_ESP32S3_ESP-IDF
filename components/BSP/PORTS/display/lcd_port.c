@@ -47,7 +47,7 @@ port_status_t lcd_port_init(void) {
 }
 
 /* 显示锁覆盖整个片选和数据/命令控制过程。总线使用递归锁，
- * 避免命令及参数传输被存储设备的总线访问打断。 */
+ * 避免命令及参数传输被同总线上的其他访问打断。 */
 static port_status_t begin_display_session(void) {
   if (!s_display_initialized)
     return PORT_ERROR;

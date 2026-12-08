@@ -16,9 +16,9 @@
 /* FreeRTOS 事件组，用来表示WIFI连接状态 */
 extern EventGroupHandle_t s_wifi_event_group;
 
-/* 事件组允许每个事件有多个位，但我们只关心两个事件：
- * - 我们通过一个 IP 连接到了 AP
- * - 在达到最大重试次数后，我们还是没能连接上 */
+/* Wi-Fi 连接状态位（应用层另在同事件组中使用 BIT2/BIT3 管理刷新流程）：
+ * - WIFI_CONNECTED_BIT: 已连接到 AP 并获取 IP
+ * - WIFI_FAIL_BIT: 发起连接失败或收到断开事件，由网络任务负责后续重连 */
 //  定义事件组位
 #define WIFI_CONNECTED_BIT BIT0
 #define WIFI_FAIL_BIT BIT1
@@ -40,14 +40,12 @@ typedef struct
 void Device_net_connect(void);
 
 /*
- * body 只返回正文，不包含响应头。
- * 调用者提供缓冲区，成功时以 '\0' 结尾。
- * 缓冲区不足、超时或响应不完整时返回错误，不静默截断。
- * 通过 HTTPS 请求，HTTP 状态码由 out_response 返回，成功的 200 响应正文以 \0 结尾
- * 每次调用自行建立和关闭连接，所有失败路径都释放资源。
- * 支持明文 HTTP。
-*/
+ * 发起 HTTP/HTTPS GET 请求（携带 X-QW-Api-Key，支持 identity/gzip 解码）。
+ * body 只返回正文，不包含响应头；成功返回 200 时正文写入 body 并以 '\0' 结尾，非 200 时仅返回状态码。
+ * HTTP 状态码由 out_response 返回；缓冲区不足、超时或响应不完整时返回错误，不静默截断。
+ * 每次调用自行建立和关闭连接，所有失败路径均释放资源。
+ */
 esp_err_t Device_net_http_get_data(const Device_http_request_t *request, char *date, size_t date_capacity, char *body, size_t body_capacity, Device_http_response_t *out_response);
                                    
 esp_err_t Device_net_reconnect(void);
-#endif /* DEVCIE_NET_H */
+#endif /* DEVICE_NET_H */

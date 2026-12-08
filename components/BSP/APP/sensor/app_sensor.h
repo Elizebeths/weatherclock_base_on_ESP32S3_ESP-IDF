@@ -3,7 +3,7 @@
  * @file    app_sensor.h
  * @brief   L3 传感器业务接口（初始化编排 / 周期采集）
  *
- * @note    分层位置：L3（App/sensor）。经 L1 的 sensor.h 统一抽象访问器件，
+ * @note    分层位置：L3（APP/sensor）。经 L1 的 sensor.h 统一抽象访问器件，
  *          不出现 HAL / STM32 符号，也不直接触碰 i2c_port ——
  *          换型号（SHT30 等）时本层只需改一处包含的型号头文件。
  *

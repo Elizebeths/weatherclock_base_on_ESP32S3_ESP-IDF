@@ -26,6 +26,8 @@ typedef enum
 /** @brief 刷新运行态与最近一次结束结果快照（供 UI 任务轮询消费）。 */
 typedef struct
 {
+    bool wifi_connected;        /* Wi-Fi 是否已连接并获取 IP */
+    bool wifi_failed;           /* Wi-Fi 未连接且处于失败态 */
     bool in_progress;           /* 当前是否正在执行重连或网络拉取 */
     bool is_fresh;              /* 天气数据是否仍处于新鲜窗口内 */
     bool last_manual;           /* 最近一次结束的刷新是否由手动点击触发 */
@@ -33,7 +35,7 @@ typedef struct
     app_refresh_err_t last_err; /* 最近一次刷新结束的结果 */
 } app_refresh_status_t;
 
-/** @brief 启动应用，仅由 app_main() 调用一次；各任务自行初始化所属模块。 */
+/** @brief 启动应用，仅由 app_main() 调用一次；初始化网络并创建任务，显示与传感器由各自任务初始化。 */
 void app_init(void);
 
 app_refresh_req_result_t app_request_refresh(void);

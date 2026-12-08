@@ -26,10 +26,10 @@ EventGroupHandle_t s_wifi_event_group;// bit0: connected, bit1: fail, bit2: manu
 static void event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data)
 {
     // 判断事件类型
-    // WIFI事件，再细分是连接事件还是断开事件
+    // WIFI 事件：STA 启动后发起连接，断开后发布失败状态
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START)
     {
-        // 连接事件则连接到指定的 AP
+        // STA 启动完成，开始连接到指定的 AP
         if (esp_wifi_connect() != ESP_OK)   xEventGroupSetBits(s_wifi_event_group, WIFI_FAIL_BIT);
     }
     else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED)

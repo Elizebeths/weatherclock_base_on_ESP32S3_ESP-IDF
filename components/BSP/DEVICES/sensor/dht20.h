@@ -1,9 +1,9 @@
 /**
  ******************************************************************************
  * @file    dht20.h
- * @brief   L1 DHT20/AHT20 温湿度驱动接口（Devices/sensor/ 的第一个型号实现）
+ * @brief   L1 DHT20/AHT20 温湿度驱动接口（DEVICES/sensor/ 的第一个型号实现）
  *
- * @note    分层位置：L1（Devices/sensor）。本文件不得出现任何 HAL / STM32 符号，
+ * @note    分层位置：L1（DEVICES/sensor）。本文件不得出现任何 HAL / STM32 符号，
  *          只依赖 L0 的 i2c_port（收发/超时/探测）与 sensor.h（统一抽象）。
  *
  * 适配来源
@@ -47,7 +47,9 @@ port_status_t dht20_init(void);
 /**
  * @brief 探测 DHT20 是否在线
  * @retval PORT_OK      应答（地址 0x38）
- * @retval PORT_TIMEOUT 无应答
+ * @retval PORT_TIMEOUT 无应答或超时
+ * @retval PORT_BUSY    I2C 总线加锁超时
+ * @retval PORT_ERROR   总线未就绪、参数非法或底层错误
  * @note  重试次数取 APP_DHT20_PROBE_TRIALS，覆盖上电抖动。
  */
 port_status_t dht20_probe(void);
@@ -59,7 +61,7 @@ port_status_t dht20_probe(void);
  * @retval PORT_TIMEOUT 转换在 APP_DHT20_CONVERT_TIMEOUT_MS 内未完成
  * @retval PORT_ERROR   CRC 不符 / 数据超量程 / 总线错误
  * @note  阻塞时长约 APP_DHT20_CONVERT_MIN_MS；
- *        等待转换期间**不持有总线锁**，不会阻塞共用 I2C1 的其他模块（如后续触摸）。
+ *        等待转换期间**不持有总线锁**，不会阻塞共用 I2C0 的其他模块。
  */
 port_status_t dht20_read(sensor_sample_t *out);
 

@@ -8,7 +8,7 @@
 #include "lvgl.h"
 
 #include "display/lcd_dev.h"
-#include "display/panel/panel_ili9341.h"
+#include "display/lvgl_touch.h"
 #include "display_cfg.h"
 
 #define DRAW_BUF_LINES 20U
@@ -31,12 +31,12 @@ static void flush_cb(lv_display_t *display, const lv_area_t *area, uint8_t *px_m
     const uint16_t height = (uint16_t)(area->y2 - area->y1 + 1);
 
     /*
-     * ESP32-S3 为小端存储，而 panel_blit() 要求高字节在前。
+     * ESP32-S3 为小端存储，而 lcd_dev_blit() 要求高字节在前。
      * 参数单位是像素数量，不是字节数量。
      */
     lv_draw_sw_rgb565_swap(px_map, (uint32_t)width * height);
 
-    const lcd_err_t err = panel_blit((uint16_t)area->x1, (uint16_t)area->y1, width, height, px_map);
+    const lcd_err_t err = lcd_dev_blit((uint16_t)area->x1, (uint16_t)area->y1, width, height, px_map);
 
     if (err != LCD_OK)
     {
@@ -44,7 +44,7 @@ static void flush_cb(lv_display_t *display, const lv_area_t *area, uint8_t *px_m
     }
 
     /*
-     * 当前 panel_blit() 是同步接口，返回时不再使用本缓冲区。
+     * 当前 lcd_dev_blit() 是同步接口，返回时不再使用本缓冲区。
      * 即使发送失败，也要释放 LVGL 的刷新等待状态。
      */
     lv_display_flush_ready(display);
@@ -76,4 +76,5 @@ void lvgl_display_init(void)
     lv_display_set_buffers(s_display, s_draw_buf, NULL, sizeof(s_draw_buf), LV_DISPLAY_RENDER_MODE_PARTIAL);
 
     lv_display_set_flush_cb(s_display, flush_cb);
+    lvgl_touch_init();
 }
