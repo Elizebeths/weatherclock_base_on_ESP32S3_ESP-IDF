@@ -1,6 +1,8 @@
 # ESP32-S3 Weather Clock
 
-基于 **ESP32-S3 + ESP-IDF** 的天气时钟项目，使用 ILI9341 彩屏显示室内温湿度、网络天气和时间。代码按应用、设备驱动、硬件适配和配置分层，便于修改接线、替换屏幕或扩展功能。
+基于 **ESP32-S3 + ESP-IDF + LVGL 9** 的触控天气时钟项目，采用 FreeRTOS 多任务架构，在 2.8 英寸 ILI9341 电阻触控彩屏上实时呈现时间、室内 DHT20 温湿度、和风天气（QWeather）室外实况以及可交互的「气象灵宠 · Bit-Companion」桌面界面。
+
+代码按 `APP`（应用业务）、`DEVICES`（设备驱动）、`PORTS`（硬件与系统适配）和 `CONFIG`（板级与参数配置）分层，便于修改接线、更换外设或扩展交互。
 
 ## 界面演示
 
@@ -17,58 +19,80 @@
   </tr>
 </table>
 
+## 核心功能
 
-## 当前功能
-
-- **室内温湿度**：通过 I²C 读取 DHT20，默认每 10 秒采样一次，支持 CRC 校验。
-- **网络天气**：以 Wi-Fi STA 模式联网，通过明文 HTTP 请求 `wttr.in`，默认查询武汉温度和湿度，启动联网后请求一次，之后每 30 秒更新。
-- **网络时间**：解析 HTTP 响应头的 `Date`，转换为北京时间（UTC+8）。
-- **彩屏显示**：ILI9341、240 × 320、RGB565，显示室内温湿度、室外温湿度和时分秒。
-- **局部刷新**：使用脏矩形和条带缓冲，无需整屏帧缓冲；默认条带占用 960 B，脏区表最多保存 8 个矩形，溢出时退化为整屏标脏。
-- **基础外设**：包含 LED 和 BOOT 按键初始化、按键扫描接口，当前主循环未绑定按键交互。
-
-> 当前为开发中的基础版本。`app_time_poll()` 已实现日历进位，但尚未接入周期调用，因此时间目前随网络请求更新，不会独立每秒走时。HTTP 失败和响应解析的应用层处理也仍需完善，网络异常时可能出现错误数据或运行异常。
+- **多任务异步架构**：应用层拆分为 `ui`、`sensor`、`net` 三个 FreeRTOS 任务，通过单元素覆盖队列（`xQueueOverwrite`）和事件组协同，网络请求与传感器采集不会阻塞界面动画与触控响应。
+- **LVGL 9 交互界面（「气象灵宠 · Bit-Companion」）**：
+  - 采用纯几何拼装的云朵小宠（零图片资产、极低局部重绘开销），支持呼吸浮动、待机眨眼、数字与温度条平滑过渡以及室内外温差摘要。
+  - **情绪联动**：根据室内外温湿度自动切换待机、舒适、炎热、偏冷/干燥、潮湿等配色与表情气泡。
+  - **电阻触控互动**：轻戳小宠可触发开心弹跳或安抚退出异常/生气状态；点击底部按钮可手动刷新天气并顺手触发本地采样。
+  - **防刷限流与彩蛋**：同步成功后进入 15 秒数据新鲜期，新鲜期内点击刷新免发外网请求，15 秒内连点 3 次触发「小宠生气」彩蛋；失败后仅保留 1 秒防误触保护，支持随时重试。
+  - **差异化异常反馈**：自动区分 Wi-Fi 连接失败（珊瑚红摇头叹气）与天气接口拉取失败（琥珀橙弹跳告警）。
+- **和风天气 HTTPS 数据源**：Wi-Fi STA 模式联网，使用 `esp_http_client` + `mbedtls`（启用完整根证书包）发起 HTTPS 请求，通过 `X-QW-Api-Key` 鉴权，支持 `gzip` 响应解压（`zlib`）与 `cJSON` 严格字段校验；默认每 60 秒自动更新，失败后 5 秒重试。
+- **本地独立走时**：从 HTTPS 响应头 `Date` 同步 UTC 时间，并以 `esp_timer` 单调时钟实时补偿经过的秒数，固定换算为北京时间（UTC+8），支持日期、星期、时分秒逐秒刷新与冒号呼吸闪烁。
+- **室内温湿度采集**：通过 I²C 读取 DHT20 传感器，默认每 60 秒采样一次（支持手动刷新提前唤醒，带 2 秒最小间隔保护），启用 CRC8 校验并在读取异常时支持运行期自动重新初始化。
+- **硬件载板设计**：仓库附带各模块参考图以及载板 PCB 工程（`hardware/weatherclock-carrier/`）。
 
 ## 硬件与接线
 
-- ESP32-S3 开发板。
-- 2.8 英寸、240 × 320 SPI 触控屏模组，显示控制器为 ILI9341。
-- DHT20 I²C 温湿度传感器，7 位地址 `0x38`；代码中部分宏沿用 AHT20 命名，其他型号需自行确认兼容性。
-- 可访问互联网的 2.4 GHz Wi-Fi。
+### 主要硬件
 
-下表按新屏模组的引脚丝印和 `components/BSP/CONFIG/board.h` 中的 GPIO 配置编写。GPIO 编号指 ESP32-S3 的信号编号。
+- ESP32-S3 开发板
+- 2.8 英寸、240 × 320 SPI 电阻触控屏模组（显示控制器 **ILI9341**，触控控制器 **XPT2046** 兼容）
+- DHT20 I²C 温湿度传感器（7 位地址 `0x38`；代码中部分宏沿用 `AHT20` 命名）
+- 可访问互联网的 2.4 GHz Wi-Fi
 
-| 外设 | 引脚丝印或信号 | ESP32-S3 接线 |
-| --- | --- | --- |
-| LCD | `VCC` | `3V3`，以实际模组支持的供电电压为准 |
-| LCD | `GND` | `GND` |
-| LCD | `SCK` | GPIO4 |
-| LCD | `SDI(MOSI)` | GPIO5 |
-| LCD | `RESET` | GPIO6 |
-| LCD | `DC` | GPIO7 |
-| LCD | `CS` | GPIO15 |
-| LCD | `LED` | GPIO16，适用于高电平点亮的背光控制输入 |
-| LCD | `SDO(MISO)` | 只写屏时留空 |
-| DHT20 | SCL | 10 |
-| DHT20 | SDA | 11 |
-| LED | 控制引脚 | 2 |
-| BOOT 按键 | 输入引脚 | 0，低电平按下 |
+### 引脚定义
 
-仅使用显示功能时，触摸引脚 `T_CLK`、`T_CS`、`T_DIN`、`T_DO`、`T_IRQ` 和卡座引脚 `SD_SCK`、`SD_MISO`、`SD_MOSI`、`SD_CS` 均可留空。
+显示与传感器接线定义在 `components/BSP/CONFIG/board.h`，电阻触控接线当前定义在 `components/BSP/APP/app_main.c` 的 `touch_debug_init()` 中。表中编号均为 ESP32-S3 GPIO 编号：
 
-各模块需共地，GPIO 信号使用 3.3 V 电平。开发板 LED 和 BOOT 引脚分别在 `APP/LED/led.h`、`APP/KEY/key.h` 中配置，不同开发板需核对实际接线。
+| 外设 | 引脚丝印或信号 | ESP32-S3 GPIO | 说明 |
+| --- | --- | --- | --- |
+| LCD 显示 | `VCC` / `GND` | `3V3` / `GND` | 供电电压以实际模组规格为准，各模块需共地 |
+| LCD 显示 | `SCK` | GPIO4 | 显示 SPI 时钟（`BOARD_SPI_LCD_INDEX = 2`，对应 `SPI3_HOST`） |
+| LCD 显示 | `SDI(MOSI)` | GPIO5 | 显示 SPI 数据输出 |
+| LCD 显示 | `RESET` | GPIO6 | 屏幕硬件复位 |
+| LCD 显示 | `DC` | GPIO7 | 命令/数据选择 |
+| LCD 显示 | `CS` | GPIO15 | 屏幕片选 |
+| LCD 显示 | `LED` | GPIO16 | 背光控制，默认高电平点亮（`BOARD_TFT_BL_ACTIVE_HIGH = 1`） |
+| LCD 显示 | `SDO(MISO)` | 留空（`-1`） | 当前仅向屏幕写入数据 |
+| 电阻触控 | `T_CLK` | GPIO12 | 触控 SPI 时钟（独立使用 `SPI2_HOST`，500 kHz） |
+| 电阻触控 | `T_DO` (MISO) | GPIO13 | 触控 SPI 数据输入 |
+| 电阻触控 | `T_DIN` (MOSI) | GPIO14 | 触控 SPI 数据输出 |
+| 电阻触控 | `T_CS` | GPIO17 | 触控片选 |
+| 电阻触控 | `T_IRQ` | GPIO18 | 触控按压中断输入（内部上拉，低电平有效） |
+| DHT20 | `SCL` | GPIO10 | I²C0 时钟（100 kHz） |
+| DHT20 | `SDA` | GPIO11 | I²C0 数据 |
+| 板载外设（预留） | LED / BOOT 按键 | GPIO2 / GPIO0 | 驱动保留在 `APP/LED` 与 `APP/KEY`，当前主流程未启用 |
 
-## 开发环境
+屏幕自带的 SD 卡座引脚（`SD_SCK`、`SD_MISO`、`SD_MOSI`、`SD_CS`）当前未启用，可留空。所有 GPIO 均为 3.3 V 电平。载板与模块参考资料见 `hardware/` 及根目录的 [引脚定义.jpg](引脚定义.jpg)。
 
-- ESP-IDF 工具链及其配套 Python、CMake、Ninja。
-- 当前 `sdkconfig` 标记的生成版本为 **ESP-IDF 6.1.0**，目标芯片为 `esp32s3`。建议先使用对应开发环境复现，其他版本兼容性尚未验证。
-- 串口或开发板支持的 USB 烧录连接。
+## 开发环境与依赖
 
-当前配置为 **2 MB Flash、单应用分区、未启用 PSRAM**。仓库附带 `partitions-16MiB.csv`，但当前 `sdkconfig` **没有启用**该分区表；文件名不代表当前实际 Flash 配置。
+- **ESP-IDF**：当前 `sdkconfig` 由 **ESP-IDF 6.1.0** 生成，目标芯片为 `esp32s3`。建议使用相同或相近版本构建。
+- **托管组件依赖**（`components/BSP/idf_component.yml`，构建时由 IDF Component Manager 自动拉取）：
+  - `lvgl/lvgl` (`==9.6.0~1`)
+  - `espressif/cjson` (`^1.7.19`)
+  - `espressif/zlib` (`^1.4`)
+- **Flash 与分区配置**：当前 `sdkconfig` 配置为 **2 MB Flash**、`partitions_singleapp_large.csv`（大单应用分区）、**未启用 PSRAM**，并启用了 mbedTLS 默认完整根证书包（用于 HTTPS 校验）。仓库附带可选的 `partitions-16MiB.csv`，当前默认未启用。
 
-## 配置
+## 配置说明
 
-### Wi-Fi
+### 1. 和风天气 API 凭据（编译必需）
+
+为避免密钥提交到仓库，`components/BSP/APP/net/qweather_local.h` 已被 `.gitignore` 忽略。克隆代码后需**手动新建该文件**，填入你在和风天气控制台获取的专属 API Host 与 API Key：
+
+```c
+#ifndef QWEATHER_LOCAL_H
+#define QWEATHER_LOCAL_H
+
+#define QWEATHER_HOST    "your-api-host.qweatherapi.com"
+#define QWEATHER_API_KEY "your-qweather-api-key"
+
+#endif
+```
+
+### 2. Wi-Fi 连接信息
 
 编辑 `components/BSP/DEVICES/net/Device_net.h`：
 
@@ -78,98 +102,103 @@
 #define ESP_MAXIMUM_RETRY 5
 ```
 
-当前使用源码内配置，没有配网界面。仓库保留现有 Wi-Fi 配置；使用时请替换为自己的网络信息。
+当前为源码编译期配置，尚未提供配网页面。
 
-### 城市与时区
+### 3. 位置、城市名与时区
 
-编辑 `components/BSP/APP/net/app_net.c` 的 `request`：
+- **天气查询坐标**：编辑 `components/BSP/APP/net/app_net.c` 中的 `request.url`，将经纬度替换为目标城市（默认 `30.59/114.31` 对应武汉）：
+  ```c
+  .url = "https://" QWEATHER_HOST "/weather/v1/current/30.59/114.31",
+  ```
+- **界面城市名称**：顶部状态栏与刷新提示中的城市名目前位于 `components/BSP/APP/display/app_display.c`（如 `WUHAN`、`Updating Wuhan...`），切换城市时请同步修改。
+- **时区**：`app_init()` 将系统时区固定为 `UTC0`，`ui_task()` 在渲染时统一偏移 `+8 * 3600` 秒显示北京时间，暂未实现动态时区或夏令时配置。
 
-```c
-.host = "wttr.in",
-.port = "80",
-.path = "/Wuhan?format=%25t%7C%25h&m",
-.accept = "text/plain",
-.timeout_ms = 5000,
-```
+### 4. 触控校准与运行参数
 
-将 `Wuhan` 替换为目标城市的英文名；格式参数用于获取摄氏温度和湿度。当前时区由 `app_net_parse()` 中的 `+8` 小时逻辑固定为北京时间，未实现通用时区或夏令时配置。
-
-### 显示与采样
+- **触控校准**：若不同批次触控屏出现点击偏移或灵敏度差异，可调整 `components/BSP/APP/app_main.c` 中 `touch_indev_read()` 的压力阈值（默认 `touch_level < 400` 忽略）及四边原始 ADC 映射值（`raw_left` / `raw_right` / `raw_top` / `raw_bottom`）。
+- **常用配置文件**：
 
 | 文件 | 配置内容 |
 | --- | --- |
-| `components/BSP/CONFIG/board.h` | 屏幕、I²C 引脚及传感器地址 |
-| `components/BSP/CONFIG/display_cfg.h` | 分辨率、面板偏移、条带缓冲、脏区容量 |
-| `components/BSP/CONFIG/app_config.h` | SPI/I²C 频率、采样周期、网络更新周期 |
-
-显示 SPI 目标频率为 10 MHz，I²C 为 100 kHz。显示由应用轮询驱动，ESP-IDF 本身运行 FreeRTOS。
-
-当前 SPI 使用**同步 FIFO 传输，未启用 DMA**，内部通过 64 B 缓冲分块发送。配置中保留的 `DMA` 命名不代表已实现异步 DMA 刷新。
-
-## 初始化与驱动接口
-
-`main/main.c` 初始化 LED、按键并调用 `app_init()`，随后每轮执行 `app_loop()` 并延时 10 ms。应用层依次初始化显示、传感器与网络；主循环负责周期采样、天气更新和显示轮询。
-
-- **公共适配**：时间与 OS 适配无需显式调用 `port_init()` 或 `os_port_init()`；相关接口已移除。互斥量由使用模块按需初始化，Wi-Fi 连接状态使用 FreeRTOS 事件组。
-- **显示初始化**：`lcd_dev_init()` 内部完成显示 GPIO、SPI 与面板初始化，无需预先初始化显示总线；背光由应用在首帧绘制后点亮。
-- **传感器初始化**：`dht20_init()` 内部初始化 I²C，首次调用执行上电等待，后续通信失败重试不重复该等待。
-- **错误返回**：显示操作通过 `lcd_err_t` 返回结果，画布绘制错误保存在 `lcd_canvas_t.err`；不再提供全局总线错误查询与清除接口。
-- **SPI 超时处理**：超时后事务可能仍由 ESP-IDF 驱动持有。总线层在下次传输前等待旧事务完成，显示适配层在修改 CS/DC 前调用 `spi_port_wait_idle()`，避免复用仍在使用的事务和缓冲区。
-- **接口调用约定**：画布、字体、传感器输出等参数需满足对应头文件约定；例如 `dht20_read()` 的输出指针必须非空，`lcd_dirty_take_all()` 的输出数组至少容纳 `DISPLAY_DIRTY_MAX` 个矩形。
+| `components/BSP/CONFIG/board.h` | 显示 SPI、I²C 引脚、控制器编号、背光极性与传感器地址 |
+| `components/BSP/CONFIG/display_cfg.h` | 屏幕分辨率（240 × 320）与面板显存偏移 |
+| `components/BSP/CONFIG/app_config.h` | SPI（10 MHz）/ I²C（100 kHz）频率、DHT20 时序、采样周期（60 s）、网络更新周期（60 s）、重试周期（5 s）及任务栈/优先级 |
+| `components/BSP/PORTS/display/lvgl_display.c` | LVGL 部分渲染缓冲区大小（默认 20 行，即 `240 × 20 × 2 = 9600 B`） |
 
 ## 编译与烧录
 
-先进入已激活 ESP-IDF 的终端，例如运行本机 ESP-IDF 安装目录中的 `export.sh`。然后执行：
+先进入已激活 ESP-IDF 环境的终端（例如执行本机 ESP-IDF 目录下的 `export.sh`），完成上述和风天气凭据与 Wi-Fi 配置后运行：
 
 ```bash
 git clone https://github.com/Elizebeths/weatherclock_base_on_ESP32S3_ESP-IDF.git
 cd weatherclock_base_on_ESP32S3_ESP-IDF
 
-# 先按上文修改 Wi-Fi 和接线配置
-idf.py menuconfig
+# 1. 创建 components/BSP/APP/net/qweather_local.h
+# 2. 按需修改 Device_net.h（Wi-Fi）、app_net.c（经纬度）和 board.h（接线）
 idf.py build
 idf.py -p YOUR_SERIAL_PORT flash monitor
 ```
 
-仓库的 `sdkconfig` 已设置目标芯片为 `esp32s3`。串口名称按本机设备替换，例如 Linux 的 `/dev/ttyACM0` 或 macOS 的 `/dev/cu.usbmodem...`。串口监视器通常使用 `Ctrl+]` 退出。
+串口名请按本机实际设备替换（例如 macOS 的 `/dev/cu.usbmodem...` 或 Linux 的 `/dev/ttyACM0`），监视器按 `Ctrl+]` 退出。
 
-如需使用附带的 16 MiB 分区表，先确认硬件确实具有 16 MiB Flash，再在 `menuconfig` 中将 Flash size 配置为 16 MB，并选择 Custom partition table，填写 `partitions-16MiB.csv`。当前应用未实现 OTA，也未挂载该分区表中的 FAT/SPIFFS 数据分区。
+如需使用附带的 16 MiB 分区表，请先确认开发板实际 Flash 容量为 16 MB，再通过 `idf.py menuconfig` 将 Flash size 改为 `16 MB`，并将分区表设为 Custom partition table（填写 `partitions-16MiB.csv`）。当前固件未启用 OTA，也未挂载数据分区。
+
+## 软件架构与运行机制
+
+`main/main.c` 仅调用 `app_init()`，由 `components/BSP/APP/app_main.c` 完成通信队列初始化、异步启动 Wi-Fi，并创建 3 个 FreeRTOS 任务：
+
+| 任务 | 优先级 | 栈大小 | 职责 |
+| --- | --- | --- | --- |
+| `ui` | 3 | 8192 B | 初始化 LVGL 显示与电阻触控输入；每 10 ms 非阻塞读取最新传感器/网络快照、基于单调时钟推进本地时间并驱动 `lv_timer_handler()` |
+| `sensor` | 2 | 3072 B | 初始化并周期性读取 DHT20（默认 60 s），通过 `xQueueOverwrite` 发布最新有效读数；支持手动刷新唤醒 |
+| `net` | 1 | 6144 B | 等待 Wi-Fi 事件组或手动刷新位，处理断线重连与和风天气 HTTPS 拉取，并将结果快照和刷新状态同步给 UI 任务 |
+
+底层驱动关键实现约定：
+
+- **显示刷新链路**：`app_display` → LVGL 9（20 行局部渲染缓冲）→ `lvgl_display.c`（RGB565 大小端字节交换）→ `panel_ili9341` → `spi_port`。首帧渲染完成后再点亮背光，避免上电花屏。
+- **SPI 同步传输与超时恢复**：显示 SPI 当前禁用 DMA，使用 64 B 常驻中转缓冲分块同步发送；若某次事务超时，驱动层在下一次发送或切换 CS/DC 前调用 `spi_port_wait_idle()` 回收未完成事务，避免缓冲区复用冲突。
+- **传感器自愈**：`dht20_init()` 内部负责初始化 I²C 与首次上电等待；运行中若初始化失败，`app_sensor_poll()` 会在后续周期自动重试初始化。
 
 ## 目录结构
 
 ```text
 .
-├── CMakeLists.txt             # ESP-IDF 工程入口
-├── CMakePresets.json          # 开发与生产构建目录预设
-├── sdkconfig                 # 当前 ESP32-S3 工程配置
-├── partitions-16MiB.csv       # 可选分区表，当前未启用
+├── CMakeLists.txt                   # ESP-IDF 工程入口
+├── CMakePresets.json                # 开发与生产构建预设
+├── sdkconfig                        # ESP32-S3 工程配置（含 LVGL 与 mbedTLS 选项）
+├── dependencies.lock                # IDF Component Manager 依赖锁定文件
+├── partitions-16MiB.csv             # 可选 16 MiB 分区表（当前未启用）
+├── 引脚定义.jpg                      # 接线引脚参考图
+├── docs/
+│   ├── media/                       # README 界面演示 GIF
+│   └── ui_style_gacha.html          # UI 视觉与交互风格设计参考
+├── hardware/
+│   ├── weatherclock-carrier/        # 载板 PCB 工程（.epro）与机械底板图
+│   └── *.jpg                        # 开发板、屏幕、传感器与电源模块实物图
 ├── main/
-│   └── main.c                # app_main()、初始化与主循环
+│   └── main.c                       # app_main() 入口
 └── components/
     ├── BSP/
-    │   ├── APP/              # 显示、传感器、网络、LED 和按键应用
-    │   ├── CONFIG/           # 接线、功能与显示配置
-    │   ├── DEVICES/          # 设备层
-    │   │   ├── display/      # 显示生命周期、错误码与公共类型
-    │   │   │   ├── gfx/      # 画布、绘图、脏区与条带刷新
-    │   │   │   ├── panel/    # ILI9341 面板与寄存器序列
-    │   │   │   └── text/     # 字库、文本与定点数绘制
-    │   │   ├── sensor/       # DHT20 驱动与采样类型
-    │   │   └── net/          # Wi-Fi 与 HTTP
-    │   └── PORTS/            # ESP-IDF 总线、GPIO、OS、时间与显示适配
-    └── Middlewares/          # 中间件预留目录
+    │   ├── idf_component.yml        # LVGL / cJSON / zlib 组件依赖声明
+    │   ├── APP/                     # 应用层（任务编排、LVGL UI、传感器、网络、预留 LED/KEY）
+    │   ├── CONFIG/                  # 板级引脚、显示几何与运行参数配置
+    │   ├── DEVICES/                 # 设备层（ILI9341 面板、DHT20 驱动、Wi-Fi/HTTPS 客户端）
+    │   └── PORTS/                   # 平台适配层（SPI/I2C/GPIO/OS/时间及 LVGL 显示桥接）
+    └── Middlewares/                 # 中间件预留目录
 ```
 
 ## 调试提示与当前限制
 
-- **屏幕不亮或显示偏移**：核对 `board.h` 的接线、背光极性以及 `display_cfg.h` 中的分辨率和面板偏移。
-- **室内数据显示占位符**：查看传感器初始化及采集日志，确认 I²C 接线、供电和 `0x38` 地址。
-- **网络数据异常**：检查 Wi-Fi、DNS 和到 `wttr.in:80` 的连通性。当前应用层没有充分检查 HTTP 返回结果、状态码和字段解析是否成功，需要完善后再用于长期无人值守运行。
-- **时间不逐秒变化**：目前 `app_time_poll()` 没有被调用，需后续接入周期调度。
-- **刷新短暂停顿**：网络请求和传感器采样使用阻塞调用，会影响界面轮询刷新。
-- **传输失败后画面缺失**：`lcd_refresh_flush()` 返回本轮错误，失败及尚未提交的脏区不会自动重排。总线恢复后需重新调用 `lcd_invalidate()` 或 `lcd_invalidate_screen()` 标记刷新；当前轮询入口未向应用上报刷新错误。
-
-本次整理仅核对源码与文档，未执行固件编译或硬件验证。
+- **编译报错找不到 `qweather_local.h`**：该文件不随仓库分发，请先按「配置说明」在 `components/BSP/APP/net/` 下手动创建。
+- **屏幕不亮或画面偏移**：核对 `board.h` 的 LCD 接线与背光极性（`BOARD_TFT_BL_ACTIVE_HIGH`），以及 `display_cfg.h` 中的分辨率和面板偏移。
+- **触控无响应或位置不准**：核对 `T_CLK`、`T_DO`、`T_DIN`、`T_CS`、`T_IRQ` 接线（GPIO12/13/14/17/18），结合串口 `touch` 日志检查 `z1`/`z2`/`level` 数值并微调 `app_main.c` 中的校准参数。
+- **天气拉取失败**：确认 2.4 GHz Wi-Fi 连通性、和风天气专属 Host 与 API Key 有效、响应体未超出 4096 B 缓冲上限，且 `sdkconfig` 中已开启 `CONFIG_MBEDTLS_CERTIFICATE_BUNDLE`。
+- **室内温湿度显示占位符**：查看串口 `sensor` 日志，确认 DHT20 供电、I²C（GPIO10/11）接线及 `0x38` 地址。
+- **当前限制**：
+  - Wi-Fi、和风天气凭据与查询经纬度为编译期硬编码配置，暂不支持配网或界面切换城市；
+  - 显示 SPI 仍采用 64 B 缓冲同步 FIFO 传输，尚未启用异步 DMA 刷屏；
+  - `display_cfg.h` 中仍保留部分迁移 LVGL 前的旧刷新宏定义（如 `DISPLAY_STRIP_LINES`），实际局部缓冲由 `lvgl_display.c` 控制；
+  - 板载 LED 与 BOOT 按键模块未接入当前交互流程。
 
 ## 许可证
 
