@@ -8,9 +8,9 @@
 
 <table>
   <tr>
-    <td align="center"><img src="docs/media/demo_pet_mood.gif" width="220" alt="日常微动效与情绪联动"></td>
-    <td align="center"><img src="docs/media/demo_refresh_angry.gif" width="220" alt="手动刷新与生气彩蛋"></td>
-    <td align="center"><img src="docs/media/demo_error_states.gif" width="220" alt="异常状态差异化反馈"></td>
+    <td align="center"><img src="Pic/demo_pet_mood.gif" width="220" alt="日常微动效与情绪联动"></td>
+    <td align="center"><img src="Pic/demo_refresh_angry.gif" width="220" alt="手动刷新与生气彩蛋"></td>
+    <td align="center"><img src="Pic/demo_error_states.gif" width="220" alt="异常状态差异化反馈"></td>
   </tr>
   <tr>
     <td align="center"><b>日常微动效与情绪联动</b><br>待机眨眼、戳一戳、温湿度变色与数字滚动</td>
@@ -23,7 +23,7 @@
 
 - **多任务异步架构**：应用层拆分为 `ui`、`sensor`、`net` 三个 FreeRTOS 任务，通过单元素覆盖队列（`xQueueOverwrite`）和事件组协同，网络请求与传感器采集不会阻塞界面动画与触控响应。
 - **LVGL 9 交互界面（「气象灵宠 · Bit-Companion」）**：
-  - 采用纯几何拼装的云朵小宠（零图片资产、极低局部重绘开销），支持呼吸浮动、待机眨眼、数字与温度条平滑过渡以及室内外温差摘要。
+  - 采用纯几何拼装的云朵小宠（零图片资产、极低局部重绘开销），支持呼吸浮动、待机眨眼、数字与湿度条平滑过渡以及室内外温差摘要。
   - **情绪联动**：根据室内外温湿度自动切换待机、舒适、炎热、偏冷/干燥、潮湿等配色与表情气泡。
   - **电阻触控互动**：轻戳小宠可触发开心弹跳或安抚退出异常/生气状态；点击底部按钮可手动刷新天气并顺手触发本地采样。
   - **防刷限流与彩蛋**：同步成功后进入 15 秒数据新鲜期，新鲜期内点击刷新免发外网请求，15 秒内连点 3 次触发「小宠生气」彩蛋；失败后仅保留 1 秒防误触保护，支持随时重试。
@@ -44,7 +44,7 @@
 
 ### 引脚定义
 
-显示与传感器接线定义在 `components/BSP/CONFIG/board.h`，电阻触控接线当前定义在 `components/BSP/APP/app_main.c` 的 `touch_debug_init()` 中。表中编号均为 ESP32-S3 GPIO 编号：
+显示、电阻触控与传感器接线统一定义在 `components/BSP/CONFIG/board.h`，触控初始化与 LVGL 指针输入注册位于 `components/BSP/PORTS/display/lvgl_touch.c`。表中编号均为 ESP32-S3 GPIO 编号：
 
 | 外设 | 引脚丝印或信号 | ESP32-S3 GPIO | 说明 |
 | --- | --- | --- | --- |
@@ -56,7 +56,7 @@
 | LCD 显示 | `CS` | GPIO15 | 屏幕片选 |
 | LCD 显示 | `LED` | GPIO16 | 背光控制，默认高电平点亮（`BOARD_TFT_BL_ACTIVE_HIGH = 1`） |
 | LCD 显示 | `SDO(MISO)` | 留空（`-1`） | 当前仅向屏幕写入数据 |
-| 电阻触控 | `T_CLK` | GPIO12 | 触控 SPI 时钟（独立使用 `SPI2_HOST`，500 kHz） |
+| 电阻触控 | `T_CLK` | GPIO12 | 触控 SPI 时钟（`BOARD_SPI_TOUCH_INDEX = 1`，对应 `SPI2_HOST`，500 kHz） |
 | 电阻触控 | `T_DO` (MISO) | GPIO13 | 触控 SPI 数据输入 |
 | 电阻触控 | `T_DIN` (MOSI) | GPIO14 | 触控 SPI 数据输出 |
 | 电阻触控 | `T_CS` | GPIO17 | 触控片选 |
@@ -65,7 +65,7 @@
 | DHT20 | `SDA` | GPIO11 | I²C0 数据 |
 | 板载外设（预留） | LED / BOOT 按键 | GPIO2 / GPIO0 | 驱动保留在 `APP/LED` 与 `APP/KEY`，当前主流程未启用 |
 
-屏幕自带的 SD 卡座引脚（`SD_SCK`、`SD_MISO`、`SD_MOSI`、`SD_CS`）当前未启用，可留空。所有 GPIO 均为 3.3 V 电平。载板与模块参考资料见 `hardware/` 及根目录的 [引脚定义.jpg](引脚定义.jpg)。
+屏幕自带的 SD 卡座引脚（`SD_SCK`、`SD_MISO`、`SD_MOSI`、`SD_CS`）当前未启用，可留空。所有 GPIO 均为 3.3 V 电平。载板与模块参考资料见 `hardware/` 及 [引脚定义.jpg](Pic/引脚定义.jpg)。
 
 ## 开发环境与依赖
 
@@ -115,12 +115,12 @@
 
 ### 4. 触控校准与运行参数
 
-- **触控校准**：若不同批次触控屏出现点击偏移或灵敏度差异，可调整 `components/BSP/APP/app_main.c` 中 `touch_indev_read()` 的压力阈值（默认 `touch_level < 400` 忽略）及四边原始 ADC 映射值（`raw_left` / `raw_right` / `raw_top` / `raw_bottom`）。
+- **触控校准**：若不同批次触控屏出现点击偏移或灵敏度差异，可调整 `components/BSP/PORTS/display/lvgl_touch.c` 中 `touch_indev_read()` 的压力阈值（默认 `touch_level < 400` 忽略）及四边原始 ADC 映射值（`raw_left` / `raw_right` / `raw_top` / `raw_bottom`）。
 - **常用配置文件**：
 
 | 文件 | 配置内容 |
 | --- | --- |
-| `components/BSP/CONFIG/board.h` | 显示 SPI、I²C 引脚、控制器编号、背光极性与传感器地址 |
+| `components/BSP/CONFIG/board.h` | 显示 SPI、触控 SPI/IRQ、I²C 引脚、控制器编号、背光极性与传感器地址 |
 | `components/BSP/CONFIG/display_cfg.h` | 屏幕分辨率（240 × 320）与面板显存偏移 |
 | `components/BSP/CONFIG/app_config.h` | SPI（10 MHz）/ I²C（100 kHz）频率、DHT20 时序、采样周期（60 s）、网络更新周期（60 s）、重试周期（5 s）及任务栈/优先级 |
 | `components/BSP/PORTS/display/lvgl_display.c` | LVGL 部分渲染缓冲区大小（默认 20 行，即 `240 × 20 × 2 = 9600 B`） |
@@ -145,17 +145,20 @@ idf.py -p YOUR_SERIAL_PORT flash monitor
 
 ## 软件架构与运行机制
 
+![ESP32-S3 天气时钟 — FreeRTOS 多任务架构与跨任务数据流](Pic/架构与数据流.drawio.svg)
+
 `main/main.c` 仅调用 `app_init()`，由 `components/BSP/APP/app_main.c` 完成通信队列初始化、异步启动 Wi-Fi，并创建 3 个 FreeRTOS 任务：
 
 | 任务 | 优先级 | 栈大小 | 职责 |
 | --- | --- | --- | --- |
-| `ui` | 3 | 8192 B | 初始化 LVGL 显示与电阻触控输入；每 10 ms 非阻塞读取最新传感器/网络快照、基于单调时钟推进本地时间并驱动 `lv_timer_handler()` |
-| `sensor` | 2 | 3072 B | 初始化并周期性读取 DHT20（默认 60 s），通过 `xQueueOverwrite` 发布最新有效读数；支持手动刷新唤醒 |
-| `net` | 1 | 6144 B | 等待 Wi-Fi 事件组或手动刷新位，处理断线重连与和风天气 HTTPS 拉取，并将结果快照和刷新状态同步给 UI 任务 |
+| `ui` | 3 | 8192 B | 初始化 LVGL 显示与 XPT2046 触控输入；每 10 ms 非阻塞读取最新传感器/网络快照、基于单调时钟推进本地时间并驱动 `lv_timer_handler()` |
+| `sensor` | 2 | 3072 B | 初始化并周期性读取 DHT20（默认 60 s），通过 `xQueueOverwrite` 发布最新有效读数；支持手动刷新经 `xTaskNotifyGive` 提前唤醒（带 2 s 保护） |
+| `net` | 1 | 6144 B | 等待 Wi-Fi 事件组或手动刷新位，处理断线重连、和风天气 HTTPS 拉取与错误归因，并通过队列和状态锁将结果快照与刷新状态同步给 UI 任务 |
 
-底层驱动关键实现约定：
+跨任务协作与底层驱动关键实现约定：
 
-- **显示刷新链路**：`app_display` → LVGL 9（20 行局部渲染缓冲）→ `lvgl_display.c`（RGB565 大小端字节交换）→ `panel_ili9341` → `spi_port`。首帧渲染完成后再点亮背光，避免上电花屏。
+- **跨任务通信**：`s_sensor_queue` 与 `s_net_queue` 均为长度 1 的覆盖队列（`xQueueOverwrite` / 非阻塞读）；`s_wifi_event_group` 负责协调 `WIFI_CONNECTED_BIT`、`WIFI_FAIL_BIT`、`APP_NET_REFRESH_BIT` 与 `APP_NET_FETCHING_BIT`；`s_refresh_lock`（`portMUX`）保护 15 s 新鲜窗、1 s 失败防抖、2 s 传感器唤醒保护与刷新事件序号。
+- **UI 分层与显示/触控链路**：`APP/display/` 拆分为 `app_display.c`（主界面布局、时间与温湿度/湿度条更新协调）、`app_display_pet.c/.h`（灵宠状态机、情绪与异常动效）和 `app_display_theme.h`（配色 Token）。渲染链路为 `app_display` → LVGL 9（20 行局部渲染缓冲）→ `lvgl_display.c`（RGB565 字节交换，并统一调用 `lvgl_touch_init()` 注册 XPT2046 指针输入）→ `lcd_dev` / `panel_ili9341` → `spi_port`。首帧渲染完成后再点亮背光，避免上电花屏。
 - **SPI 同步传输与超时恢复**：显示 SPI 当前禁用 DMA，使用 64 B 常驻中转缓冲分块同步发送；若某次事务超时，驱动层在下一次发送或切换 CS/DC 前调用 `spi_port_wait_idle()` 回收未完成事务，避免缓冲区复用冲突。
 - **传感器自愈**：`dht20_init()` 内部负责初始化 I²C 与首次上电等待；运行中若初始化失败，`app_sensor_poll()` 会在后续周期自动重试初始化。
 
@@ -168,10 +171,10 @@ idf.py -p YOUR_SERIAL_PORT flash monitor
 ├── sdkconfig                        # ESP32-S3 工程配置（含 LVGL 与 mbedTLS 选项）
 ├── dependencies.lock                # IDF Component Manager 依赖锁定文件
 ├── partitions-16MiB.csv             # 可选 16 MiB 分区表（当前未启用）
-├── 引脚定义.jpg                      # 接线引脚参考图
-├── docs/
-│   ├── media/                       # README 界面演示 GIF
-│   └── ui_style_gacha.html          # UI 视觉与交互风格设计参考
+├── Pic/
+│   ├── demo_*.gif                   # README 界面演示 GIF
+│   ├── 架构与数据流.drawio.svg       # FreeRTOS 多任务架构与跨任务数据流图
+│   └── 引脚定义.jpg                  # 接线引脚参考图
 ├── hardware/
 │   ├── weatherclock-carrier/        # 载板 PCB 工程（.epro）与机械底板图
 │   └── *.jpg                        # 开发板、屏幕、传感器与电源模块实物图
@@ -180,10 +183,10 @@ idf.py -p YOUR_SERIAL_PORT flash monitor
 └── components/
     ├── BSP/
     │   ├── idf_component.yml        # LVGL / cJSON / zlib 组件依赖声明
-    │   ├── APP/                     # 应用层（任务编排、LVGL UI、传感器、网络、预留 LED/KEY）
+    │   ├── APP/                     # 应用层（任务编排、UI/灵宠/主题、传感器、网络、预留 LED/KEY）
     │   ├── CONFIG/                  # 板级引脚、显示几何与运行参数配置
     │   ├── DEVICES/                 # 设备层（ILI9341 面板、DHT20 驱动、Wi-Fi/HTTPS 客户端）
-    │   └── PORTS/                   # 平台适配层（SPI/I2C/GPIO/OS/时间及 LVGL 显示桥接）
+    │   └── PORTS/                   # 平台适配层（SPI/I2C/GPIO/OS/时间及 LVGL 显示/触控桥接）
     └── Middlewares/                 # 中间件预留目录
 ```
 
@@ -191,7 +194,7 @@ idf.py -p YOUR_SERIAL_PORT flash monitor
 
 - **编译报错找不到 `qweather_local.h`**：该文件不随仓库分发，请先按「配置说明」在 `components/BSP/APP/net/` 下手动创建。
 - **屏幕不亮或画面偏移**：核对 `board.h` 的 LCD 接线与背光极性（`BOARD_TFT_BL_ACTIVE_HIGH`），以及 `display_cfg.h` 中的分辨率和面板偏移。
-- **触控无响应或位置不准**：核对 `T_CLK`、`T_DO`、`T_DIN`、`T_CS`、`T_IRQ` 接线（GPIO12/13/14/17/18），结合串口 `touch` 日志检查 `z1`/`z2`/`level` 数值并微调 `app_main.c` 中的校准参数。
+- **触控无响应或位置不准**：核对 `T_CLK`、`T_DO`、`T_DIN`、`T_CS`、`T_IRQ` 接线（GPIO12/13/14/17/18），结合串口 `touch` 日志检查 `z1`/`z2`/`level` 数值并微调 `components/BSP/PORTS/display/lvgl_touch.c` 中的校准参数。
 - **天气拉取失败**：确认 2.4 GHz Wi-Fi 连通性、和风天气专属 Host 与 API Key 有效、响应体未超出 4096 B 缓冲上限，且 `sdkconfig` 中已开启 `CONFIG_MBEDTLS_CERTIFICATE_BUNDLE`。
 - **室内温湿度显示占位符**：查看串口 `sensor` 日志，确认 DHT20 供电、I²C（GPIO10/11）接线及 `0x38` 地址。
 - **当前限制**：

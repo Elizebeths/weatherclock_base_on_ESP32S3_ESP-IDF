@@ -26,8 +26,9 @@ __pycache__/
 *.swo
 *~
 
-# Local scaffolding, prototypes & raw recording scratch (keep docs/media/*.gif for README)
+# Local scaffolding, prototypes, docs & raw recording scratch
 tools/gif_recorder/
 prototypes/
+docs/
 *.rgb
 *.mov
