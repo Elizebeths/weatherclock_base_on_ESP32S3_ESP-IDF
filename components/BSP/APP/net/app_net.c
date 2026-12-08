@@ -7,18 +7,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "qweather_local.h"
+#include "cJSON.h"
+#include <math.h>
 
 static const char *TAG = "app_net";
 
+
 static const Device_http_request_t request = {
-    .host = "wttr.in",
-    .port = "80",
-    .path = "/Wuhan?format=%25t%7C%25h&m",
-    .accept = "text/plain",
-    .timeout_ms = 5000,
+    .url = "https://" QWEATHER_HOST "/weather/v1/current/30.59/114.31",
+    .api_key = QWEATHER_API_KEY,
+    .timeout_ms = 8000,
 };
 
-static bool app_net_parse(const char *date, const char *body, app_net_sample_t *out)
+static bool app_net_parse_date(const char *date, time_t *out)
 {
     char month[4], zone[4];
     int day, year, hour, minute, second, used = 0;
@@ -29,8 +31,7 @@ static bool app_net_parse(const char *date, const char *body, app_net_sample_t *
         hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59)
         return false;
 
-    const char *months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                            "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    const char *months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
     int month_index = 0;
     while (month_index < 12 && strcmp(month, months[month_index]) != 0)
         ++month_index;
@@ -45,34 +46,32 @@ static bool app_net_parse(const char *date, const char *body, app_net_sample_t *
         utc.tm_mon != month_index || utc.tm_mday != day)
         return false;
 
-    char *end;
-    errno = 0;
-    long temp = strtol(body, &end, 10);
-    if (end == body || errno == ERANGE || temp < -100 || temp > 100)
-        return false;
-    /* wttr.in 的公制温度通常带 UTF-8 的 °C，也接受无单位整数。 */
-    if (strncmp(end, "\xC2\xB0" "C", 3) == 0)
-        end += 3;
-    else if (*end == 'C')
-        ++end;
-    if (*end++ != '|')
-        return false;
-    const char *humidity = end;
-    errno = 0;
-    long humi = strtol(humidity, &end, 10);
-    if (end == humidity || errno == ERANGE || humi < 0 || humi > 100)
-        return false;
-    if (*end == '%')
-        ++end;
-    while (isspace((unsigned char)*end))
-        ++end;
-    if (*end != '\0')
+    *out = epoch;
+    return true;
+}
+
+static bool app_net_parse_weather(const char *body, size_t body_size, app_net_sample_t *out)
+{
+    cJSON *root = cJSON_ParseWithLengthOpts(body, body_size + 1, NULL, true);
+    if (!root)
         return false;
 
-    out->temp_c = (int)temp;
-    out->humi_rh = (uint8_t)humi;
-    out->utc = epoch;
-    return true;
+    const cJSON *temperature = cJSON_GetObjectItemCaseSensitive(root, "temperature");
+    const cJSON *value = cJSON_GetObjectItemCaseSensitive(temperature, "value");
+    const cJSON *unit = cJSON_GetObjectItemCaseSensitive(temperature, "unit");
+    const cJSON *humidity = cJSON_GetObjectItemCaseSensitive(root, "humidity");
+
+    bool valid = cJSON_IsNumber(value) && cJSON_IsString(unit) && strcmp(unit->valuestring, "\xC2\xB0" "C") == 0 &&
+                 cJSON_IsNumber(humidity) && value->valuedouble >= -100.0 && value->valuedouble <= 100.0 && humidity->valuedouble >= 0.0 && humidity->valuedouble <= 1.0;
+
+    if (valid)
+    {
+        out->temp_c = (int)lround(value->valuedouble);
+        out->humi_rh = (uint8_t)lround(humidity->valuedouble * 100.0);
+    }
+
+    cJSON_Delete(root);
+    return valid;
 }
 
 void app_net_init(void)
@@ -100,17 +99,43 @@ void app_net_reconnect(void)
 
 bool app_net_update(app_net_sample_t *out)
 {
+    const size_t json_capacity = 4096;
+    char *body = malloc(json_capacity);
     char date[64];
-    char body[1024];
-    Device_http_response_t response;
-    app_net_sample_t sample = {0};
-    esp_err_t ret = Device_net_http_get_data(&request, date, sizeof(date), body, sizeof(body), &response);
-    if (ret != ESP_OK || response.status_code != 200 || !app_net_parse(date, body, &sample))
+    if (!body)
     {
-        ESP_LOGW(TAG, "weather update failed (err=%d, status=%d)", (int)ret, response.status_code);
+        ESP_LOGW(TAG, "Could not allocate weather JSON buffer");
         return false;
     }
+
+    Device_http_response_t response = {0};
+    app_net_sample_t sample = {0};
+    esp_err_t ret = Device_net_http_get_data(&request, date, sizeof(date), body, json_capacity, &response);
+
+    bool valid = false;
+    if (ret != ESP_OK || response.status_code != 200)
+    {
+        ESP_LOGW(TAG, "QWeather HTTP=%d, err=%s", response.status_code, esp_err_to_name(ret));
+    }
+    else if (!app_net_parse_weather(body, response.body_size, &sample))
+    {
+        ESP_LOGW(TAG, "QWeather HTTP=200, weather JSON parse failed");
+    }
+    else if (!app_net_parse_date(date, &sample.utc))
+    {
+        ESP_LOGW(TAG, "QWeather HTTP=200, missing or invalid Date");
+    }
+    else
+    {
+        // 前面所有解析都通过，数据有效
+        valid = true;
+    }
+
+    free(body);
+    if (!valid) return false;
+
     sample.synced_at_us = esp_timer_get_time();
     *out = sample;
+    ESP_LOGI(TAG, "QWeather HTTP=200, %d C, %u%%", sample.temp_c, (unsigned)sample.humi_rh);
     return true;
 }

@@ -8,11 +8,17 @@
 #include "freertos/task.h"
 #include "nvs_flash.h"
 #include <string.h>
-
-#include <errno.h>
-#include <netdb.h>
 #include <stdio.h>
-#include <sys/socket.h>
+
+#include "esp_crt_bundle.h"
+#include "esp_http_client.h"
+#include "zlib.h"
+#include <stdlib.h>
+#include <strings.h>
+
+//#include <errno.h>
+//#include <netdb.h>
+//#include <sys/socket.h>
 
 static const char *TAG = "wifi station";
 EventGroupHandle_t s_wifi_event_group;// bit0: connected, bit1: fail, bit2: manual refresh, bit3: fetching
@@ -82,175 +88,157 @@ esp_err_t Device_net_reconnect(void)
     return esp_wifi_connect();
 }
 
-static esp_err_t Device_net_http_parse(char *response, char *date, size_t date_capacity, char *body, size_t body_capacity,
-                                       Device_http_response_t *out_response)
+// 天气数据请求的响应头所需要的字段，Date 和 Content-Encoding
+typedef struct
 {
-    // 提取状态码
-    char *header_end = strstr(response, "\r\n\r\n");
-    if (header_end == NULL || sscanf(response, "HTTP/%*s %d", &out_response->status_code) != 1)
+    char *date;
+    size_t date_capacity;
+    char encoding[32];
+} weather_headers_t;
+
+static esp_err_t weather_header_event(esp_http_client_event_t *event)
+{
+    // 解析响应头，提取 Date 和 Content-Encoding 字段
+    if (event->event_id != HTTP_EVENT_ON_HEADER)
+        return ESP_OK;
+
+    weather_headers_t *headers = event->user_data;
+    if (strcasecmp(event->header_key, "Date") == 0)
     {
-        return ESP_FAIL;
+        snprintf(headers->date, headers->date_capacity, "%s", event->header_value);
+    }
+    else if (strcasecmp(event->header_key, "Content-Encoding") == 0)
+    {
+        snprintf(headers->encoding, sizeof(headers->encoding), "%s", event->header_value);
     }
 
-    // 只在响应头中逐行查找 Date，字段名区分大小写。
-    const char *date_value = NULL;
-    size_t date_length = 0;
-    const char *line = strstr(response, "\r\n") + 2;
-    while (line < header_end)
-    {
-        const char *line_end = strstr(line, "\r\n");
-        if (line_end - line >= 5 && strncmp(line, "Date:", 5) == 0)
-        {
-            date_value = line + 5;
-            while (date_value < line_end && (*date_value == ' ' || *date_value == '\t'))
-            {
-                date_value++;
-            }
-            const char *value_end = line_end;
-            while (value_end > date_value && (value_end[-1] == ' ' || value_end[-1] == '\t'))
-            {
-                value_end--;
-            }
-            date_length = value_end - date_value;
-            break;
-        }
-        line = line_end + 2;
-    }
-
-    // 空行之后就是正文
-    char *content = header_end + 4;
-    size_t body_size = strlen(content);
-    if (date_length >= date_capacity || body_size >= body_capacity)
-    {
-        return ESP_ERR_INVALID_SIZE;
-    }
-    if (date_value != NULL)
-    {
-        memcpy(date, date_value, date_length);
-    }
-    date[date_length] = '\0';
-    out_response->body_size = body_size;
-    memcpy(body, content, out_response->body_size + 1);
     return ESP_OK;
 }
 
-esp_err_t Device_net_http_get_data(const Device_http_request_t *request, char *date, size_t date_capacity, char *body, size_t body_capacity,
-                                   Device_http_response_t *out_response)
+// 把响应解压成 JSON 文本
+static esp_err_t weather_decode(const char *encoding, const char *raw, size_t raw_size, char *body, size_t body_capacity, size_t *body_size)
 {
-    if (request == NULL || date == NULL || date_capacity == 0 || body == NULL || body_capacity == 0 || out_response == NULL)
+    // 根据响应头中的不同的 Content-Encoding 进行解码
+    // identity 表示明文文本，直接拷贝即可
+    if (encoding[0] == '\0' || strcasecmp(encoding, "identity") == 0)
     {
-        return ESP_ERR_INVALID_ARG;
+        if (raw_size >= body_capacity)
+            return ESP_ERR_INVALID_SIZE;
+
+        memcpy(body, raw, raw_size);
+        *body_size = raw_size;
     }
-    // 清空回传参数
+    // gzip 表示 Gzip 压缩，需要使用 zlib 解压
+    else if (strcasecmp(encoding, "gzip") == 0)
+    {
+        z_stream stream = {
+            .next_in   = (Bytef *)raw,           // 从 raw 开始读取压缩数据
+            .avail_in  = (uInt)raw_size,         // 可以读多少字节
+            .next_out  = (Bytef *)body,          // 把解压结果写进 body
+            .avail_out = (uInt)(body_capacity - 1), // 最多可以写多少字节
+        };
+
+        // 解压，16为Gzip的头和尾
+        if (inflateInit2(&stream, MAX_WBITS + 16) != Z_OK)  // 准备内部状态
+            return ESP_FAIL;
+        int result = inflate(&stream, Z_FINISH);            // 开始解压，Z_FINISH 表示解压到结束
+        
+        // 取出长度，清理解压器
+        size_t decoded_size = stream.total_out;
+        inflateEnd(&stream);
+
+        if (result != Z_STREAM_END)
+            return ESP_FAIL;
+
+        *body_size = decoded_size;
+    }
+    // 其他编码方式不支持
+    else
+    {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+
+    body[*body_size] = '\0';
+    return ESP_OK;
+}
+
+// 读取响应正文，解码后写入 body，返回 HTTP 状态码和正文长度
+static esp_err_t weather_read_response(esp_http_client_handle_t client, const weather_headers_t *headers, char *body, size_t body_capacity, Device_http_response_t *response)
+{
+    const int raw_limit = 4096;
+
+    // 获取响应头中的 Content-Length，判断是否超过缓冲区限制
+    int64_t content_length = esp_http_client_fetch_headers(client);
+    if (content_length < 0)
+        return ESP_FAIL;
+
+    if (content_length > raw_limit)
+    return ESP_ERR_INVALID_SIZE;
+
+    // 获取 HTTP 状态码，非 200 直接返回
+    response->status_code = esp_http_client_get_status_code(client);
+    if (response->status_code != 200)
+        return ESP_OK;
+
+    // 多读一个字节，用来判断正文是否超过上限。
+    char *raw = malloc(raw_limit + 1);
+    if (!raw)
+        return ESP_ERR_NO_MEM;
+
+    // 客户端读取响应正文，放入 raw 返回实际读取的字节数
+    int received = esp_http_client_read_response(client, raw, raw_limit + 1);
+    esp_err_t ret;
+
+    if (received > raw_limit)   
+        ret = ESP_ERR_INVALID_SIZE;
+    else if (received <= 0 || !esp_http_client_is_complete_data_received(client))
+        ret = ESP_FAIL;
+    else
+        ret = weather_decode(headers->encoding, raw, (size_t)received, body, body_capacity, &response->body_size);
+
+    free(raw);
+    return ret;
+}
+
+// https的总请求
+esp_err_t Device_net_http_get_data(const Device_http_request_t *request, char *date, size_t date_capacity, char *body, size_t body_capacity, Device_http_response_t *out_response)
+{
+    if (!request || !request->url || !request->api_key || !date || date_capacity == 0 || !body || body_capacity < 2 || !out_response)
+        return ESP_ERR_INVALID_ARG;
+
+    *out_response = (Device_http_response_t){0};
     date[0] = '\0';
     body[0] = '\0';
-    out_response->status_code = 0;
-    out_response->body_size = 0;
 
-    const struct addrinfo hints = {
-        .ai_family = AF_INET,
-        .ai_socktype = SOCK_STREAM,
-        .ai_protocol = IPPROTO_TCP,
+    weather_headers_t headers = {
+        .date = date,
+        .date_capacity = date_capacity,
     };
-    struct addrinfo *addresses = NULL;
 
-    // DNS解析
-    int err = getaddrinfo(request->host, request->port, &hints, &addresses);
-    if (err != 0 || addresses == NULL)
-    {
-        ESP_LOGE(TAG, "DNS lookup failed: %d", err);
-        return ESP_FAIL;
-    }
+    const esp_http_client_config_t config = {
+        .url = request->url,
+        .method = HTTP_METHOD_GET,
+        .timeout_ms = (int)request->timeout_ms,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .disable_auto_redirect = true,
+        .event_handler = weather_header_event,
+        .user_data = &headers,
+    };
 
-    // 遍历解析结果，尝试连接
-    int sock = -1;
-    for (struct addrinfo *address = addresses; address != NULL; address = address->ai_next)
-    {
-        sock = socket(address->ai_family, address->ai_socktype, address->ai_protocol);
-        if (sock < 0)
-        {
-            continue;
-        }
-        const struct timeval timeout_s = {.tv_sec = request->timeout_ms / 1000, .tv_usec = (request->timeout_ms % 1000) * 1000};
-        if (setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout_s, sizeof(timeout_s)) != 0 ||
-            setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &timeout_s, sizeof(timeout_s)) != 0)
-        {
-            ESP_LOGE(TAG, "Unable to set socket timeout: errno %d", errno);
-            close(sock);
-            sock = -1;
-            continue;
-        }
-        if (connect(sock, address->ai_addr, address->ai_addrlen) == 0)
-        {
-            break;
-        }
-        ESP_LOGW(TAG, "Connection failed: errno %d", errno);
-        close(sock);
-        sock = -1;
-    }
-    freeaddrinfo(addresses);
-    if (sock < 0)
-    {
-        ESP_LOGE(TAG, "Unable to connect to %s:%s", request->host, request->port);
-        return ESP_FAIL;
-    }
+    // 创建客户端
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (!client)
+        return ESP_ERR_NO_MEM;
 
-    // 构造HTTP请求
-    char request_buffer[512];
-    int request_buffer_len =
-        snprintf(request_buffer, sizeof(request_buffer), "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: curl/8.0\r\nConnection: close\r\n\r\n",
-                 request->path, request->host);
+    // 设置请求头，加入Key和Gzip请求头
+    esp_err_t ret = esp_http_client_set_header(client, "X-QW-Api-Key", request->api_key);
+    if (ret == ESP_OK)
+        ret = esp_http_client_set_header(client, "Accept-Encoding", "gzip");
+    if (ret == ESP_OK)
+        ret = esp_http_client_open(client, 0);  // 建立连接，发送请求
+    if (ret == ESP_OK)
+        ret = weather_read_response(client, &headers, body, body_capacity, out_response);
 
-    // 逐步发送HTTP请求，确保完整发送
-    size_t sent = 0;
-    while (sent < request_buffer_len)
-    {
-        // send 返回 0 时表示连接已关闭，返回负数表示出错，返回正数表示发送的字节数
-        int count = send(sock, request_buffer + sent, request_buffer_len - sent, 0);
-        if (count < 0 && errno == EINTR)
-        {
-            continue;
-        }
-        if (count <= 0)
-        {
-            ESP_LOGE(TAG, "HTTP request failed: errno %d", errno);
-            close(sock);
-            return ESP_FAIL;
-        }
-        sent += count;
-    }
-
-    // 等待直至接收HTTP响应完成
-    char response_buffer[2048]; // 存放完整的响应包
-    size_t received = 0;        // 已接收大小
-    esp_err_t result = ESP_OK;
-    while (1)
-    {
-        size_t available = sizeof(response_buffer) - received - 1; // response_buffer 剩余空间
-
-        if (available == 0)
-        {
-            result = ESP_ERR_INVALID_SIZE;
-            break;
-        }
-
-        int count = recv(sock, response_buffer + received, available, 0);
-
-        if (count < 0)
-        {
-            result = ESP_FAIL;
-            break;
-        }
-
-        if (count == 0)
-        {
-            response_buffer[received] = '\0';
-            result = Device_net_http_parse(response_buffer, date, date_capacity, body, body_capacity, out_response);
-            break;
-        }
-        received += count;
-    }
-    putchar('\n');
-    close(sock);
-    return result;
+    esp_http_client_cleanup(client);
+    return ret;
 }

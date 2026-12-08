@@ -11,6 +11,9 @@ sdkconfig.old.*
 CMakeUserPresets.json
 compile_commands.json
 
+# Local QWeather credentials
+/components/BSP/APP/net/qweather_local.h
+
 # Editor and Python temporary files
 .vscode/
 .idea/

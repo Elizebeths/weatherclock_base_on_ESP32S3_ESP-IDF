@@ -25,11 +25,9 @@ extern EventGroupHandle_t s_wifi_event_group;
 
 typedef struct
 {
-    const char *host;    /* 例如 wttr.in */
-    const char *port;       /* 当前为 80 */
-    const char *path;    /* 包含查询参数 */
-    const char *accept;  /* NULL 使用默认值 */
-    uint32_t timeout_ms; /* 单次阻塞收发超时 */
+    const char *url;
+    const char *api_key;
+    uint32_t timeout_ms;
 } Device_http_request_t;
 
 typedef struct
@@ -45,12 +43,11 @@ void Device_net_connect(void);
  * body 只返回正文，不包含响应头。
  * 调用者提供缓冲区，成功时以 '\0' 结尾。
  * 缓冲区不足、超时或响应不完整时返回错误，不静默截断。
- * ESP_OK 表示 HTTP 响应完整获取；404、500 等通过 out_response 的 status_code 返回。
+ * 通过 HTTPS 请求，HTTP 状态码由 out_response 返回，成功的 200 响应正文以 \0 结尾
  * 每次调用自行建立和关闭连接，所有失败路径都释放资源。
  * 支持明文 HTTP。
 */
-esp_err_t Device_net_http_get_data(const Device_http_request_t *request, char *date, size_t date_capacity, char *body, size_t body_capacity,
-                                   Device_http_response_t *out_response);
+esp_err_t Device_net_http_get_data(const Device_http_request_t *request, char *date, size_t date_capacity, char *body, size_t body_capacity, Device_http_response_t *out_response);
                                    
 esp_err_t Device_net_reconnect(void);
 #endif /* DEVCIE_NET_H */

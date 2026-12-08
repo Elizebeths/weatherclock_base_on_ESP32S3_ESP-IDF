@@ -42,6 +42,7 @@ idf_component_register(
     SRC_DIRS ${srcs_dirs}
     INCLUDE_DIRS ${include_dirs}
     REQUIRES ${requires}
+    PRIV_REQUIRES esp_http_client mbedtls
 )
 
 target_compile_options(${COMPONENT_LIB} PRIVATE
