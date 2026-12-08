@@ -687,7 +687,7 @@ void app_display_poll(const sensor_sample_t *indoor, const app_net_sample_t *out
             s_cur_out_humi = new_h;
             anim_out_temp_cb(s_outdoor_temp_label, new_t);
             anim_out_humi_cb(s_outdoor_humi_label, new_h);
-            lv_bar_set_value(s_outdoor_bar, clamp_i32(new_h, BAR_HUMI_MIN_X10, BAR_HUMI_MAX_X10), LV_ANIM_ON);
+            lv_bar_set_value(s_outdoor_bar, clamp_i32(new_h * 10, BAR_HUMI_MIN_X10, BAR_HUMI_MAX_X10), LV_ANIM_ON);
         }
         else if (new_t != s_cur_out_temp || new_h != s_cur_out_humi)
         {
