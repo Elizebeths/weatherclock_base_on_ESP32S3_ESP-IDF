@@ -14,21 +14,27 @@ compile_commands.json
 # Local QWeather credentials
 /components/BSP/APP/net/qweather_local.h
 
-# Editor and Python temporary files
+# Editor, Python and Node temporary files
 .vscode/
 .idea/
 .cache/
 __pycache__/
 *.pyc
+.venv/
+venv/
+node_modules/
 *.tmp
 *.log
 *.swp
 *.swo
 *~
 
-# Local scaffolding, prototypes, docs & raw recording scratch
-tools/gif_recorder/
+# Local dev tools, UI design prototypes, docs & raw recording scratch
+tools/
 prototypes/
 docs/
+*.html
+*.js
+*.mjs
 *.rgb
 *.mov

@@ -7,10 +7,35 @@
 <p align="center">
   <a href="Pic/实物图.png"><img src="Pic/实物图.png" width="384" alt="天气时钟实物，载板左上是 DHT20，左下是 ESP32-S3，右侧触屏显示武汉天气"></a>
   <br>
-  <em>室内 18.8 °C，室外 3 °C。屏幕上的「In +15.8° vs out」表示室内比室外暖 15.8 °C。</em>
+  <em>实物图为初代（旧版）UI 效果：室内 18.8 °C，室外 3 °C，屏幕上的「In +15.8° vs out」表示室内比室外暖 15.8 °C。</em>
 </p>
 
 ## 界面演示
+
+### 新版 UI（Apple 人机交互指南风格）
+
+新版 UI 依据 **Apple 人机交互指南（Apple Human Interface Guidelines）** 使用 **Codex** 完成视觉与交互重构。以下演示动图基于本地 HTML 交互原型按 240 × 320 表盘比例模拟录制，对应布局、配色与交互已同步实现至固件 LVGL 9 界面。
+
+<table>
+  <tr>
+    <th>场景与昼夜</th>
+    <th>刷新与安抚</th>
+    <th>离线重连与夜间</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="Pic/demo_apple_scenes.gif" width="220" alt="新版 UI 轻点云朵弹跳冒爱心，并随温湿度切换舒适、炎热、潮湿、寒冷与夜间星空场景"></td>
+    <td align="center"><img src="Pic/demo_apple_refresh_angry.gif" width="220" alt="新版 UI 点击右下角刷新键更新天气，15 秒内连点 3 次惹怒云朵，轻点云朵安抚"></td>
+    <td align="center"><img src="Pic/demo_apple_offline_night.gif" width="220" alt="新版 UI 断网时切换离线灰蓝天空并保留室外读数，点刷新键重连恢复，并展示夜间星空弯月模式"></td>
+  </tr>
+</table>
+
+- **全中文气象表盘**：顶部展示定位城市、中文日期/星期与 Wi-Fi 状态；主视图采用等宽圆角数字时钟搭配秒数环形进度圈；中部为室内/室外半透明读数板及湿度进度条；底部展示室内外温差、同步状态与圆形玻璃刷新键。
+- **情景天空与昼夜切换**：天空渐变、山脊云层与云朵表情会随室内外温湿度自动在**舒适、炎热、潮湿、寒冷、离线**间切换；固件按北京时间自动区分昼夜（默认 06:00–18:00 为日间太阳，其余时段自动切换为夜间星空与弯月）。
+- **刷新与互动彩蛋**：室内温湿度由 DHT20 采集，室外实况来自和风天气（QWeather），默认每 **60 秒** 更新一次。点击右下角刷新键可手动刷新；同步成功后的 **15 秒** 内再点会跳过天气请求并提示「已是最新天气」，15 秒内**连点 3 次**会惹怒云朵（「轻点云朵哄哄它」），轻点云朵即可安抚。
+
+### 旧版 UI 说明（初代深色卡片风格）
+
+以下保留初代深色卡片英文界面的演示与说明，对应上方实物图展示的版本：
 
 <table>
   <tr>
@@ -113,7 +138,7 @@ cd weatherclock_base_on_ESP32S3_ESP-IDF
 .url = "https://" QWEATHER_HOST "/weather/v1/current/30.59/114.31",
 ```
 
-再到 [app_display.c](components/BSP/APP/display/app_display.c) 中替换所有 `WUHAN` 和 `Updating Wuhan...`，让状态栏、断网动画和刷新提示显示同一座城市。修改坐标不会自动更改显示时区。
+再到 [app_display_theme.h](components/BSP/APP/display/app_display_theme.h) 中修改 `CLOCK_CITY`（默认为 `"武汉"`）。如果新城市包含当前内置字库未收录的汉字，需同步补充 [clock_fonts.c](components/BSP/APP/display/clock_fonts.c) 中的字形子集（旧版英文 UI 需在 `app_display.c` 中替换 `WUHAN` 和 `Updating Wuhan...`）。修改坐标不会自动更改显示时区。
 
 ### 5. 编译、烧录并查看串口
 
@@ -124,7 +149,7 @@ idf.py build
 idf.py -p YOUR_SERIAL_PORT flash monitor
 ```
 
-**每次上电后，首次成功获取天气时才会显示时间。** 室内温湿度可以先显示，此时屏幕会提示 `Waiting weather...`。校时后即使断网，时钟也会继续走时，室外卡片保留上一次有效读数。
+**每次上电后，首次成功获取天气时才会显示时间。** 室内温湿度可以先显示，此时屏幕会提示 `等待室外天气…`（旧版 UI 为 `Waiting weather...`）。校时后即使断网，时钟也会继续走时，室外卡片保留上一次有效读数。
 
 | 串口日志中的关键字 | 运行状态 |
 | --- | --- |
@@ -140,9 +165,9 @@ idf.py -p YOUR_SERIAL_PORT flash monitor
 | 编译提示找不到 `qweather_local.h` | 确认已在 `components/BSP/APP/net/` 下创建凭据文件，文件名和扩展名与示例一致。 |
 | 屏幕不亮或画面偏移 | 核对 H3 接线、[背光极性](components/BSP/CONFIG/board.h) 和 [面板分辨率与偏移](components/BSP/CONFIG/display_cfg.h)。 |
 | 触控无响应或位置偏移 | 先核对 H3 的 10–14 脚，再查看 `touch` 日志中的 `z1`、`z2` 和 `level`。压力阈值和坐标校准见[配置与扩展](#配置与扩展)。 |
-| `Waiting sensor...` 或室内读数一直为 `--.-` | 查看 `sensor` 日志，检查 DHT20 供电、SCL（GPIO10）、SDA（GPIO11）和地址 `0x38`。 |
-| `Wi-Fi Failed`，云朵摇头 | 核对 2.4 GHz 网络、SSID 和密码。默认认证门槛为 `WIFI_AUTH_WPA2_PSK`。 |
-| `Fetch Failed`，云朵弹跳告警 | 查看 `app_net` 日志。请求失败时先核对 Host、API Key 和网络。即使 HTTP 返回 200，天气 JSON 解析失败或缺少有效的 `Date` 响应头也会导致本次同步失败。 |
+| `等待传感器…`（旧版 `Waiting sensor...`）或室内读数一直为 `--.-` | 查看 `sensor` 日志，检查 DHT20 供电、SCL（GPIO10）、SDA（GPIO11）和地址 `0x38`。 |
+| `网络连接失败` / `离线`（旧版 `Wi-Fi Failed`），云朵摇头 | 核对 2.4 GHz 网络、SSID 和密码。默认认证门槛为 `WIFI_AUTH_WPA2_PSK`。 |
+| `天气获取失败`（旧版 `Fetch Failed`），云朵告警 | 查看 `app_net` 日志。请求失败时先核对 Host、API Key 和网络。即使 HTTP 返回 200，天气 JSON 解析失败或缺少有效的 `Date` 响应头也会导致本次同步失败。 |
 
 刷新失败后，后台默认等待 5 秒再试。想手动重试，可在 1 秒后点底部按钮。轻点云朵会结束告警动画，不会重新发起请求。
 
@@ -183,7 +208,7 @@ idf.py -p YOUR_SERIAL_PORT flash monitor
 │   ├── PORTS/                      # 总线、GPIO、系统及 LVGL 显示与触控适配
 │   └── idf_component.yml           # 组件依赖声明
 ├── hardware/weatherclock-carrier/  # 载板 PCB 工程和底板图
-├── Pic/                            # 实物图、交互演示、引脚图和架构图
+├── Pic/                            # 实物图、新旧版 UI 交互演示、引脚图和架构图
 ├── sdkconfig                       # ESP-IDF 项目配置
 ├── dependencies.lock               # 依赖版本
 └── partitions-16MiB.csv            # 可选分区表
@@ -198,7 +223,7 @@ idf.py -p YOUR_SERIAL_PORT flash monitor
 | 引脚、总线编号、背光极性和 DHT20 地址 | [board.h](components/BSP/CONFIG/board.h)，地址宏沿用 `BOARD_AHT20_I2C_ADDR7` |
 | 采样、天气更新和重试周期 | [app_config.h](components/BSP/CONFIG/app_config.h) 中的 `APP_SENSOR_PERIOD_MS`、`APP_NET_PERIOD_MS` 和 `APP_NET_RETRY_MS` |
 | 时区和手动刷新间隔 | [app_main.c](components/BSP/APP/app_main.c) 中的 `ui_task()`、`APP_WEATHER_FRESH_US` 和 `APP_REFRESH_RETRY_GUARD_US` |
-| 界面布局、云朵动效与配色 | [app_display.c](components/BSP/APP/display/app_display.c)、[app_display_pet.c](components/BSP/APP/display/app_display_pet.c)、[app_display_theme.h](components/BSP/APP/display/app_display_theme.h) |
+| 界面布局、云朵动效、昼夜与配色 | [app_display.c](components/BSP/APP/display/app_display.c)、[app_display_pet.c](components/BSP/APP/display/app_display_pet.c)、[app_display_theme.h](components/BSP/APP/display/app_display_theme.h)、[sky_art.c](components/BSP/APP/display/sky_art.c) |
 | 触控灵敏度和坐标校准 | [lvgl_touch.c](components/BSP/PORTS/display/lvgl_touch.c) 的 `touch_indev_read()` 在 `touch_level < 400` 时保留上次状态。`raw_left` / `raw_right` 对应 x = 20 / 219，`raw_top` / `raw_bottom` 对应 y = 20 / 299 |
 | 屏幕尺寸与渲染缓冲区 | [display_cfg.h](components/BSP/CONFIG/display_cfg.h) 设置分辨率和偏移，实际缓冲行数由 [lvgl_display.c](components/BSP/PORTS/display/lvgl_display.c) 的 `DRAW_BUF_LINES` 控制 |
 

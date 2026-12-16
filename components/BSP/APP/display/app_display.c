@@ -2,119 +2,224 @@
 #include "app_main.h"
 #include "display/app_display_pet.h"
 #include "display/app_display_theme.h"
+#include "display/clock_fonts.h"
+#include "display/clock_icons.h"
 #include "display/lcd_dev.h"
 #include "display/lvgl_display.h"
+#include "display/sky_art.h"
 #include "lvgl.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
+#define FACE_W                  240
+#define FACE_H                  320
+
+#define BAR_HUMI_MIN_X10        0
+#define BAR_HUMI_MAX_X10        1000
+
+#define FRESH_SPAM_TRIGGER      3U
+#define FRESH_SPAM_WINDOW_MS    15000U
+#define NOTICE_SYNCED_MS        1800U
+#define NOTICE_FRESH_MS         1800U
+#define NOTICE_CALM_MS          1000U
+#define NOTICE_WIFI_FAIL_MS     2400U
+#define FAIL_DATA_WINDOW_MS     3200U
+#define REFRESH_SPIN_PERIOD_MS  800U
+
 typedef enum
 {
-    BTN_MODE_UNINIT = 0,
-    BTN_MODE_IDLE,
-    BTN_MODE_SYNC,
-    BTN_MODE_SYNCED,
-    BTN_MODE_ANGRY,
-    BTN_MODE_FAIL_WIFI,
-    BTN_MODE_FAIL_DATA,
-} btn_mode_t;
+    REFRESH_ICON_RELOAD = 0,
+    REFRESH_ICON_CHECK,
+} refresh_icon_t;
 
 /* ==========================================================================
  * 控件句柄与运行态（全部位于 UI 任务单线程访问）
  * ========================================================================== */
+static lv_obj_t *s_face;
 static lv_obj_t *s_date_label;
-static lv_obj_t *s_city_wifi_label;
+static lv_obj_t *s_wifi_icon;
 
 static lv_obj_t *s_hour_label;
-static lv_obj_t *s_colon_label;
 static lv_obj_t *s_min_label;
+static lv_obj_t *s_sec_arc;
 static lv_obj_t *s_sec_label;
-static lv_obj_t *s_delta_label;
 
 static lv_obj_t *s_indoor_temp_label;
-static lv_obj_t *s_indoor_unit_label;
 static lv_obj_t *s_indoor_humi_label;
 static lv_obj_t *s_indoor_bar;
 
-static lv_obj_t *s_card_out;
-static lv_obj_t *s_dot_out;
 static lv_obj_t *s_outdoor_temp_label;
-static lv_obj_t *s_outdoor_unit_label;
 static lv_obj_t *s_outdoor_humi_label;
 static lv_obj_t *s_outdoor_bar;
 
-static lv_obj_t *s_btn_refresh;
-static lv_obj_t *s_btn_label;
-static lv_obj_t *s_btn_dots[3];
+static lv_obj_t *s_delta_label;
+static lv_obj_t *s_status_label;
+static lv_obj_t *s_refresh_btn;
+static lv_obj_t *s_refresh_icon;
 
-static lv_timer_t *s_hint_timer;
+static clock_theme_t s_theme;
+static bool s_night;
 
-static bool s_has_indoor_val;
+static bool s_has_clock;
+static int s_last_hour = -1;
+static int s_last_min = -1;
+static int s_last_sec = -1;
+static int s_last_mon = -1;
+static int s_last_mday = -1;
+static int s_last_wday = -1;
+static int s_clock_hour;
+static int s_clock_min;
+
+static bool s_has_indoor;
 static int32_t s_cur_in_temp_x10;
 static int32_t s_cur_in_humi_x10;
 static int32_t s_disp_in_temp_x10;
 static int32_t s_disp_in_humi_x10;
 
-static bool s_has_outdoor_val;
+static bool s_has_outdoor;
 static int32_t s_cur_out_temp;
 static int32_t s_cur_out_humi;
 static int32_t s_disp_out_temp;
 static int32_t s_disp_out_humi;
 
-static bool s_wifi_online;
+static bool s_has_sync_time;
+static time_t s_last_sync_utc;
+static int s_sync_hour;
+static int s_sync_min;
+
+static bool s_wifi_connected;
 static bool s_wifi_failed;
-static bool s_was_refreshing;
+static bool s_wifi_icon_offline;
+static bool s_refreshing;
+static bool s_spinning;
+static refresh_icon_t s_refresh_icon_kind;
 static uint32_t s_seen_refresh_seq;
-static btn_mode_t s_btn_mode = BTN_MODE_UNINIT;
-static bool s_hint_btn_active;
-static const char *s_synced_btn_text;
+
+static const char *s_notice_text;
+static bool s_notice_check;
+static uint32_t s_notice_start_ms;
+static uint32_t s_notice_dur_ms;
+
+static bool s_angry_active;
+static uint32_t s_angry_start_ms;
 static uint8_t s_fresh_tap_count;
 static uint32_t s_last_fresh_tap_ms;
-static int s_last_sec = -1;
+
+static bool s_data_fail_active;
+static uint32_t s_data_fail_start_ms;
 
 /* ==========================================================================
- * 辅助函数与动画回调
+ * 基础绘制与控件工具
  * ========================================================================== */
+static inline int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi)
+{
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+static void set_text_if_changed(lv_obj_t *label, const char *text)
+{
+    if (label != NULL && strcmp(lv_label_get_text(label), text) != 0)
+        lv_label_set_text(label, text);
+}
+
+static clock_theme_t sky_palette_for(clock_theme_t theme)
+{
+    if (theme == CLOCK_FAILED)
+        return CLOCK_OFFLINE;
+    if ((unsigned)theme > CLOCK_OFFLINE)
+        return CLOCK_MILD;
+    return theme;
+}
+
+static lv_obj_t *make_clean_obj(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    lv_obj_t *obj = lv_obj_create(parent);
+    lv_obj_remove_style_all(obj);
+    lv_obj_set_clickable(obj, false);
+    lv_obj_set_scrollable(obj, false);
+    lv_obj_set_pos(obj, x, y);
+    lv_obj_set_size(obj, w, h);
+    return obj;
+}
+
+static lv_obj_t *make_label(lv_obj_t *parent, const char *text, int32_t x, int32_t y, int32_t w,
+                            const lv_font_t *font, uint32_t color, lv_text_align_t align)
+{
+    lv_obj_t *label = lv_label_create(parent);
+    lv_obj_remove_style_all(label);
+    lv_obj_set_clickable(label, false);
+    lv_label_set_text(label, text);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
+    lv_obj_set_pos(label, x, y);
+    if (w > 0)
+        lv_obj_set_width(label, w);
+    lv_obj_set_style_text_font(label, font, 0);
+    lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+    lv_obj_set_style_text_align(label, align, 0);
+    return label;
+}
+
+static lv_obj_t *make_icon(lv_obj_t *parent, const lv_image_dsc_t *src, uint32_t color)
+{
+    lv_obj_t *img = lv_image_create(parent);
+    lv_obj_remove_style_all(img);
+    lv_obj_set_clickable(img, false);
+    lv_image_set_src(img, src);
+    lv_obj_set_style_image_recolor(img, lv_color_hex(color), 0);
+    lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
+    return img;
+}
+
+static lv_obj_t *make_centered_row(lv_obj_t *parent, int32_t col_x, int32_t col_w, int32_t y,
+                                   int32_t h, int32_t gap)
+{
+    lv_obj_t *row = make_clean_obj(parent, col_x, y, col_w, h);
+    lv_obj_set_layout(row, LV_LAYOUT_FLEX);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(row, gap, 0);
+    return row;
+}
+
 static void format_tenths(char *buf, size_t cap, int32_t val_x10)
 {
     const long mag = (val_x10 < 0) ? -(long)val_x10 : (long)val_x10;
     snprintf(buf, cap, "%s%ld.%ld", val_x10 < 0 ? "-" : "", mag / 10, mag % 10);
 }
 
-static void anim_btn_shake_cb(void *var, int32_t progress)
+/* ==========================================================================
+ * 背景、数值滚动与按钮旋转动画
+ * ========================================================================== */
+static void face_draw_cb(lv_event_t *e)
 {
-    (void)var;
-    lv_obj_set_x(s_btn_refresh, BTN_BASE_X + sample_damped_shake(progress, 5));
-}
-
-static void anim_btn_recoil_cb(void *var, int32_t progress)
-{
-    (void)var;
-    const int32_t dy = sample_recoil_bounce(progress, 3);
-    lv_obj_align(s_btn_label, LV_ALIGN_CENTER, 14, -dy);
+    lv_area_t bounds;
+    lv_obj_get_coords(s_face, &bounds);
+    sky_art_draw(lv_event_get_layer(e), &bounds, s_theme, s_night);
 }
 
 static void anim_in_temp_cb(void *var, int32_t v)
 {
     (void)var;
-    char text[16];
+    char num[16];
+    char text[20];
     s_disp_in_temp_x10 = v;
-    format_tenths(text, sizeof(text), v);
+    format_tenths(num, sizeof(num), v);
+    snprintf(text, sizeof(text), "%s\xC2\xB0", num);
     set_text_if_changed(s_indoor_temp_label, text);
-    lv_obj_update_layout(s_indoor_temp_label);
-    lv_obj_align_to(s_indoor_unit_label, s_indoor_temp_label, LV_ALIGN_OUT_RIGHT_BOTTOM, 2, -4);
 }
 
 static void anim_in_humi_cb(void *var, int32_t v)
 {
     (void)var;
     char num[16];
-    char text[28];
+    char text[20];
     s_disp_in_humi_x10 = v;
     format_tenths(num, sizeof(num), v);
-    snprintf(text, sizeof(text), LV_SYMBOL_TINT " %s%%", num);
+    snprintf(text, sizeof(text), "%s%%", num);
     set_text_if_changed(s_indoor_humi_label, text);
 }
 
@@ -123,18 +228,16 @@ static void anim_out_temp_cb(void *var, int32_t v)
     (void)var;
     char text[16];
     s_disp_out_temp = v;
-    snprintf(text, sizeof(text), "%ld", (long)v);
+    snprintf(text, sizeof(text), "%ld\xC2\xB0", (long)v);
     set_text_if_changed(s_outdoor_temp_label, text);
-    lv_obj_update_layout(s_outdoor_temp_label);
-    lv_obj_align_to(s_outdoor_unit_label, s_outdoor_temp_label, LV_ALIGN_OUT_RIGHT_BOTTOM, 2, -4);
 }
 
 static void anim_out_humi_cb(void *var, int32_t v)
 {
     (void)var;
-    char text[28];
+    char text[16];
     s_disp_out_humi = v;
-    snprintf(text, sizeof(text), LV_SYMBOL_TINT " %ld%%", (long)v);
+    snprintf(text, sizeof(text), "%ld%%", (long)v);
     set_text_if_changed(s_outdoor_humi_label, text);
 }
 
@@ -157,288 +260,198 @@ static void start_value_anim(void *var, lv_anim_exec_xcb_t cb, int32_t from, int
     lv_anim_start(&a);
 }
 
-static void apply_wifi_header_visual(void)
+static void anim_refresh_spin_cb(void *var, int32_t angle)
 {
-    if (display_pet_fail_state() == APP_REFRESH_ERR_WIFI_FAIL)
+    lv_image_set_rotation((lv_obj_t *)var, angle);
+}
+
+static void set_refresh_spin(bool spinning)
+{
+    if (s_refresh_icon == NULL || s_spinning == spinning)
         return;
 
-    set_text_if_changed(s_city_wifi_label, "WUHAN  " LV_SYMBOL_WIFI);
-    const uint32_t col = s_wifi_online ? COL_MINT : (s_wifi_failed ? COL_ERR_WIFI_SOFT : COL_MUTED);
-    lv_obj_set_style_text_color(s_city_wifi_label, lv_color_hex(col), 0);
-}
+    s_spinning = spinning;
+    lv_anim_delete(s_refresh_icon, anim_refresh_spin_cb);
 
-static void update_delta_label(void)
-{
-    if (s_has_indoor_val && s_has_outdoor_val)
+    if (spinning)
     {
-        char text[32];
-        const int32_t diff_x10 = s_cur_in_temp_x10 - s_cur_out_temp * 10;
-        const long mag = (diff_x10 < 0) ? -(long)diff_x10 : (long)diff_x10;
-        snprintf(text, sizeof(text), "In %s%ld.%ld\xC2\xB0 vs out", diff_x10 >= 0 ? "+" : "-", mag / 10, mag % 10);
-        set_text_if_changed(s_delta_label, text);
-    }
-    else if (s_has_indoor_val)
-    {
-        set_text_if_changed(s_delta_label, "Waiting weather...");
-    }
-    else if (s_has_outdoor_val)
-    {
-        set_text_if_changed(s_delta_label, "Waiting sensor...");
-    }
-    else
-    {
-        set_text_if_changed(s_delta_label, "Auto sync " LV_SYMBOL_BULLET " 60s");
-    }
-}
-
-/* ==========================================================================
- * 底部刷新按钮与柔和确认提示
- * ========================================================================== */
-static void trigger_btn_shake(void)
-{
-    lv_anim_delete(s_btn_refresh, anim_btn_shake_cb);
-    lv_anim_delete(s_btn_refresh, anim_obj_y_cb);
-    lv_obj_set_pos(s_btn_refresh, BTN_BASE_X, BTN_BASE_Y);
-
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, s_btn_refresh);
-    lv_anim_set_exec_cb(&a, anim_btn_shake_cb);
-    lv_anim_set_values(&a, 0, 100);
-    lv_anim_set_duration(&a, 520);
-    lv_anim_set_path_cb(&a, lv_anim_path_linear);
-    lv_anim_start(&a);
-}
-
-static void trigger_btn_nudge(void)
-{
-    lv_anim_delete(s_btn_refresh, anim_btn_shake_cb);
-    lv_anim_delete(s_btn_refresh, anim_obj_y_cb);
-    lv_obj_set_pos(s_btn_refresh, BTN_BASE_X, BTN_BASE_Y);
-
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, s_btn_refresh);
-    lv_anim_set_exec_cb(&a, anim_obj_y_cb);
-    lv_anim_set_values(&a, BTN_BASE_Y - 2, BTN_BASE_Y);
-    lv_anim_set_duration(&a, 180);
-    lv_anim_set_path_cb(&a, lv_anim_path_overshoot);
-    lv_anim_start(&a);
-}
-
-static void set_btn_visual(btn_mode_t mode)
-{
-    static const uint32_t k_sync_dot_colors[3] = {COL_YELLOW, COL_MINT, COL_SKY};
-
-    if (mode == s_btn_mode && mode != BTN_MODE_SYNCED)
-        return;
-
-    const bool mode_changed = (mode != s_btn_mode);
-    s_btn_mode = mode;
-
-    if (mode_changed)
-    {
-        lv_anim_delete(s_btn_refresh, anim_btn_shake_cb);
-        lv_anim_delete(s_btn_refresh, anim_obj_y_cb);
-        lv_obj_set_pos(s_btn_refresh, BTN_BASE_X, BTN_BASE_Y);
-        lv_anim_delete(s_btn_label, anim_btn_recoil_cb);
-
-        for (int i = 0; i < 3; i++)
-        {
-            lv_anim_delete(s_btn_dots[i], anim_obj_y_cb);
-            lv_obj_set_y(s_btn_dots[i], DOT_BASE_Y);
-            lv_obj_set_hidden(s_btn_dots[i], true);
-        }
-    }
-
-    if (mode == BTN_MODE_SYNC)
-    {
-        lv_obj_set_style_bg_color(s_btn_refresh, lv_color_hex(COL_BTN_SYNC_BG), LV_STATE_DEFAULT);
-        lv_obj_set_style_bg_color(s_btn_refresh, lv_color_hex(COL_BTN_SYNC_BG), LV_STATE_PRESSED);
-        lv_obj_set_style_border_color(s_btn_refresh, lv_color_hex(COL_SKY), LV_STATE_DEFAULT);
-        lv_obj_set_style_border_width(s_btn_refresh, 2, LV_STATE_DEFAULT);
-        lv_obj_set_style_border_width(s_btn_refresh, 2, LV_STATE_PRESSED);
-        lv_obj_set_style_border_side(s_btn_refresh, LV_BORDER_SIDE_FULL, LV_STATE_DEFAULT);
-        lv_obj_set_style_translate_y(s_btn_refresh, 1, LV_STATE_PRESSED);
-        lv_obj_set_style_text_color(s_btn_label, lv_color_hex(COL_BTN_SYNC_TXT), 0);
-        lv_label_set_text(s_btn_label, "Updating Wuhan...");
-        lv_obj_align(s_btn_label, LV_ALIGN_CENTER, 16, 0);
-
-        for (int i = 0; i < 3; i++)
-        {
-            lv_obj_set_style_bg_color(s_btn_dots[i], lv_color_hex(k_sync_dot_colors[i]), 0);
-            lv_obj_set_hidden(s_btn_dots[i], false);
-
-            lv_anim_t a;
-            lv_anim_init(&a);
-            lv_anim_set_var(&a, s_btn_dots[i]);
-            lv_anim_set_exec_cb(&a, anim_obj_y_cb);
-            lv_anim_set_values(&a, DOT_BASE_Y, DOT_BASE_Y - 6);
-            lv_anim_set_duration(&a, 280);
-            lv_anim_set_reverse_duration(&a, 280);
-            lv_anim_set_delay(&a, (uint32_t)i * 110U);
-            lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
-            lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
-            lv_anim_start(&a);
-        }
-    }
-    else if (mode == BTN_MODE_SYNCED)
-    {
-        if (mode_changed)
-        {
-            lv_obj_set_style_bg_color(s_btn_refresh, lv_color_hex(COL_BTN_SYNCED_BG), LV_STATE_DEFAULT);
-            lv_obj_set_style_bg_color(s_btn_refresh, lv_color_hex(COL_BTN_SYNCED_PRESS), LV_STATE_PRESSED);
-            lv_obj_set_style_border_color(s_btn_refresh, lv_color_hex(COL_MINT), LV_STATE_DEFAULT);
-            lv_obj_set_style_border_width(s_btn_refresh, 2, LV_STATE_DEFAULT);
-            lv_obj_set_style_border_width(s_btn_refresh, 2, LV_STATE_PRESSED);
-            lv_obj_set_style_border_side(s_btn_refresh, LV_BORDER_SIDE_FULL, LV_STATE_DEFAULT);
-            lv_obj_set_style_translate_y(s_btn_refresh, 1, LV_STATE_PRESSED);
-            lv_obj_set_style_text_color(s_btn_label, lv_color_hex(COL_MINT_SOFT), 0);
-        }
-
-        const char *label_text = (s_synced_btn_text != NULL) ? s_synced_btn_text : (LV_SYMBOL_OK "  Up to date");
-        set_text_if_changed(s_btn_label, label_text);
-        lv_obj_align(s_btn_label, LV_ALIGN_CENTER, 0, 0);
-    }
-    else if (mode == BTN_MODE_ANGRY)
-    {
-        lv_obj_set_style_bg_color(s_btn_refresh, lv_color_hex(COL_ANGRY_BG), LV_STATE_DEFAULT);
-        lv_obj_set_style_bg_color(s_btn_refresh, lv_color_hex(COL_ANGRY_PRESS), LV_STATE_PRESSED);
-        lv_obj_set_style_border_color(s_btn_refresh, lv_color_hex(COL_ANGRY_MAIN), LV_STATE_DEFAULT);
-        lv_obj_set_style_border_width(s_btn_refresh, 2, LV_STATE_DEFAULT);
-        lv_obj_set_style_border_width(s_btn_refresh, 2, LV_STATE_PRESSED);
-        lv_obj_set_style_border_side(s_btn_refresh, LV_BORDER_SIDE_FULL, LV_STATE_DEFAULT);
-        lv_obj_set_style_translate_y(s_btn_refresh, 1, LV_STATE_PRESSED);
-        lv_obj_set_style_text_color(s_btn_label, lv_color_hex(COL_ANGRY_SOFT), 0);
-        lv_label_set_text(s_btn_label, "Easy there!");
-        lv_obj_align(s_btn_label, LV_ALIGN_CENTER, 0, 0);
-
-        trigger_btn_shake();
-    }
-    else if (mode == BTN_MODE_FAIL_WIFI)
-    {
-        lv_obj_set_style_bg_color(s_btn_refresh, lv_color_hex(COL_ERR_WIFI_BG), LV_STATE_DEFAULT);
-        lv_obj_set_style_bg_color(s_btn_refresh, lv_color_hex(COL_ERR_WIFI_BG), LV_STATE_PRESSED);
-        lv_obj_set_style_border_color(s_btn_refresh, lv_color_hex(COL_ERR_WIFI), LV_STATE_DEFAULT);
-        lv_obj_set_style_border_width(s_btn_refresh, 2, LV_STATE_DEFAULT);
-        lv_obj_set_style_border_width(s_btn_refresh, 2, LV_STATE_PRESSED);
-        lv_obj_set_style_border_side(s_btn_refresh, LV_BORDER_SIDE_FULL, LV_STATE_DEFAULT);
-        lv_obj_set_style_translate_y(s_btn_refresh, 1, LV_STATE_PRESSED);
-        lv_obj_set_style_text_color(s_btn_label, lv_color_hex(COL_ERR_WIFI_SOFT), 0);
-        lv_label_set_text(s_btn_label, LV_SYMBOL_CLOSE "  Wi-Fi Failed");
-        lv_obj_align(s_btn_label, LV_ALIGN_CENTER, 0, 0);
-
-        trigger_btn_shake();
-    }
-    else if (mode == BTN_MODE_FAIL_DATA)
-    {
-        lv_obj_set_style_bg_color(s_btn_refresh, lv_color_hex(COL_ERR_DATA_BG), LV_STATE_DEFAULT);
-        lv_obj_set_style_bg_color(s_btn_refresh, lv_color_hex(COL_ERR_DATA_BG), LV_STATE_PRESSED);
-        lv_obj_set_style_border_color(s_btn_refresh, lv_color_hex(COL_ERR_DATA), LV_STATE_DEFAULT);
-        lv_obj_set_style_border_width(s_btn_refresh, 2, LV_STATE_DEFAULT);
-        lv_obj_set_style_border_width(s_btn_refresh, 2, LV_STATE_PRESSED);
-        lv_obj_set_style_border_side(s_btn_refresh, LV_BORDER_SIDE_FULL, LV_STATE_DEFAULT);
-        lv_obj_set_style_translate_y(s_btn_refresh, 1, LV_STATE_PRESSED);
-        lv_obj_set_style_text_color(s_btn_label, lv_color_hex(COL_ERR_DATA_SOFT), 0);
-        lv_label_set_text(s_btn_label, LV_SYMBOL_WARNING "  Fetch Failed");
-        lv_obj_align(s_btn_label, LV_ALIGN_CENTER, 14, 0);
-
-        for (int i = 0; i < 3; i++)
-        {
-            lv_obj_set_style_bg_color(s_btn_dots[i], lv_color_hex((i & 1) == 0 ? COL_ERR_DATA : COL_ERR_DATA_DIM), 0);
-            lv_obj_set_hidden(s_btn_dots[i], false);
-        }
-
         lv_anim_t a;
         lv_anim_init(&a);
-        lv_anim_set_var(&a, s_btn_label);
-        lv_anim_set_exec_cb(&a, anim_btn_recoil_cb);
-        lv_anim_set_values(&a, 0, 100);
-        lv_anim_set_duration(&a, 460);
+        lv_anim_set_var(&a, s_refresh_icon);
+        lv_anim_set_exec_cb(&a, anim_refresh_spin_cb);
+        lv_anim_set_values(&a, 0, 3600);
+        lv_anim_set_duration(&a, REFRESH_SPIN_PERIOD_MS);
+        lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
         lv_anim_set_path_cb(&a, lv_anim_path_linear);
         lv_anim_start(&a);
     }
     else
     {
-        lv_obj_set_style_bg_color(s_btn_refresh, lv_color_hex(COL_YELLOW), LV_STATE_DEFAULT);
-        lv_obj_set_style_bg_color(s_btn_refresh, lv_color_hex(COL_YELLOW_PRESS), LV_STATE_PRESSED);
-        lv_obj_set_style_border_color(s_btn_refresh, lv_color_hex(COL_YELLOW_LIP), LV_STATE_DEFAULT);
-        lv_obj_set_style_border_width(s_btn_refresh, 3, LV_STATE_DEFAULT);
-        lv_obj_set_style_border_width(s_btn_refresh, 1, LV_STATE_PRESSED);
-        lv_obj_set_style_border_side(s_btn_refresh, LV_BORDER_SIDE_BOTTOM, LV_STATE_DEFAULT);
-        lv_obj_set_style_translate_y(s_btn_refresh, 2, LV_STATE_PRESSED);
-        lv_obj_set_style_text_color(s_btn_label, lv_color_hex(COL_BG), 0);
-        lv_label_set_text(s_btn_label, LV_SYMBOL_REFRESH "  Refresh Weather");
-        lv_obj_align(s_btn_label, LV_ALIGN_CENTER, 0, -1);
+        lv_image_set_rotation(s_refresh_icon, 0);
     }
 }
 
-static void sync_btn_state(const app_refresh_status_t *status)
+/* ==========================================================================
+ * 场景判断、状态提示与交互响应
+ * ========================================================================== */
+static void show_notice(const char *text, uint32_t duration_ms, bool show_check)
 {
-    const app_refresh_err_t fail_state = display_pet_fail_state();
+    s_notice_text = text;
+    s_notice_check = show_check;
+    s_notice_start_ms = lv_tick_get();
+    s_notice_dur_ms = duration_ms;
+}
 
-    if (status->in_progress)
-        set_btn_visual(BTN_MODE_SYNC);
-    else if (fail_state == APP_REFRESH_ERR_WIFI_FAIL)
-        set_btn_visual(BTN_MODE_FAIL_WIFI);
-    else if (fail_state == APP_REFRESH_ERR_DATA_FAIL)
-        set_btn_visual(BTN_MODE_FAIL_DATA);
-    else if (display_pet_is_angry())
-        set_btn_visual(BTN_MODE_ANGRY);
-    else if (s_hint_btn_active)
-        set_btn_visual(BTN_MODE_SYNCED);
+static void clear_notice(void)
+{
+    s_notice_text = NULL;
+    s_notice_check = false;
+    s_notice_dur_ms = 0;
+}
+
+static clock_theme_t evaluate_theme(void)
+{
+    if (s_wifi_failed)
+        return CLOCK_OFFLINE;
+
+    if (s_data_fail_active)
+        return CLOCK_FAILED;
+
+    if (!s_has_indoor && !s_has_outdoor)
+        return CLOCK_WAIT;
+
+    if (s_has_indoor)
+    {
+        if (s_cur_in_temp_x10 >= 280 || (s_has_outdoor && s_cur_out_temp >= 32))
+            return CLOCK_HOT;
+        if (s_cur_in_temp_x10 <= 180 || (s_has_outdoor && s_cur_out_temp <= 5))
+            return CLOCK_COLD;
+        if (s_cur_in_humi_x10 >= 700 || (s_has_outdoor && s_cur_out_humi >= 85))
+            return CLOCK_HUMID;
+        return CLOCK_MILD;
+    }
+
+    if (s_cur_out_temp >= 32)
+        return CLOCK_HOT;
+    if (s_cur_out_temp <= 8)
+        return CLOCK_COLD;
+    if (s_cur_out_humi >= 78)
+        return CLOCK_HUMID;
+    return CLOCK_MILD;
+}
+
+static void update_delta_label(void)
+{
+    if (s_has_indoor && s_has_outdoor)
+    {
+        const int32_t diff_x10 = s_cur_in_temp_x10 - s_cur_out_temp * 10;
+        if (diff_x10 == 0)
+        {
+            set_text_if_changed(s_delta_label, "室内外温度相同");
+        }
+        else
+        {
+            char text[48];
+            const long mag = (diff_x10 < 0) ? -(long)diff_x10 : (long)diff_x10;
+            snprintf(text, sizeof(text), "室内比室外%s %ld.%ld\xC2\xB0" "C",
+                     diff_x10 > 0 ? "高" : "低", mag / 10, mag % 10);
+            set_text_if_changed(s_delta_label, text);
+        }
+    }
+    else if (s_has_indoor)
+    {
+        set_text_if_changed(s_delta_label, "等待室外天气\xE2\x80\xA6");
+    }
+    else if (s_has_outdoor)
+    {
+        set_text_if_changed(s_delta_label, "等待传感器\xE2\x80\xA6");
+    }
     else
-        set_btn_visual(BTN_MODE_IDLE);
-}
-
-static void hint_restore_timer_cb(lv_timer_t *timer)
-{
-    (void)timer;
-    s_hint_timer = NULL;
-    s_hint_btn_active = false;
-
-    app_refresh_status_t status;
-    app_get_refresh_status(&status);
-    sync_btn_state(&status);
-    display_pet_clear_hint_bubble(true);
-}
-
-static void stop_fresh_hint(bool restore_normal)
-{
-    if (s_hint_timer != NULL)
     {
-        lv_timer_delete(s_hint_timer);
-        s_hint_timer = NULL;
-    }
-
-    const bool had_btn = s_hint_btn_active;
-    s_hint_btn_active = false;
-    display_pet_clear_hint_bubble(restore_normal);
-
-    if (restore_normal && had_btn)
-    {
-        app_refresh_status_t status;
-        app_get_refresh_status(&status);
-        sync_btn_state(&status);
+        set_text_if_changed(s_delta_label, "正在测量\xE2\x80\xA6");
     }
 }
 
-static void start_fresh_hint(const char *btn_text, const char *bubble_text, uint32_t duration_ms)
+static void render_status_and_controls(void)
 {
-    if (s_hint_timer != NULL)
+    /* 1. 顶部 Wi-Fi 图标 */
+    const bool show_offline_icon = s_wifi_failed;
+    if (show_offline_icon != s_wifi_icon_offline)
     {
-        lv_timer_delete(s_hint_timer);
-        s_hint_timer = NULL;
+        s_wifi_icon_offline = show_offline_icon;
+        lv_image_set_src(s_wifi_icon, show_offline_icon ? &clock_icon_wifi_off : &clock_icon_wifi);
     }
 
-    s_synced_btn_text = btn_text;
-    s_hint_btn_active = true;
-    set_btn_visual(BTN_MODE_SYNCED);
-    display_pet_set_hint_bubble(bubble_text);
+    /* 2. 刷新按钮图标与旋转 */
+    const refresh_icon_t next_icon = (!s_refreshing && s_notice_text != NULL && s_notice_check)
+                                         ? REFRESH_ICON_CHECK
+                                         : REFRESH_ICON_RELOAD;
+    if (next_icon != s_refresh_icon_kind)
+    {
+        s_refresh_icon_kind = next_icon;
+        if (next_icon == REFRESH_ICON_CHECK)
+            set_refresh_spin(false);
+        lv_image_set_src(s_refresh_icon, next_icon == REFRESH_ICON_CHECK ? &clock_icon_check : &clock_icon_refresh);
+    }
+    set_refresh_spin(s_refreshing && next_icon == REFRESH_ICON_RELOAD);
 
-    s_hint_timer = lv_timer_create(hint_restore_timer_cb, duration_ms, NULL);
-    if (s_hint_timer != NULL)
-        lv_timer_set_repeat_count(s_hint_timer, 1);
+    /* 3. 底部状态文案 */
+    char text[48];
+    if (s_refreshing)
+    {
+        set_text_if_changed(s_status_label,
+                            s_wifi_failed ? "正在重新连接\xE2\x80\xA6" : "正在更新\xE2\x80\xA6");
+    }
+    else if (s_notice_text != NULL)
+    {
+        set_text_if_changed(s_status_label, s_notice_text);
+    }
+    else if (s_wifi_failed)
+    {
+        if (s_has_sync_time)
+        {
+            snprintf(text, sizeof(text), "离线 \xC2\xB7 %02d:%02d 更新", s_sync_hour, s_sync_min);
+            set_text_if_changed(s_status_label, text);
+        }
+        else
+        {
+            set_text_if_changed(s_status_label, "离线 \xC2\xB7 未同步");
+        }
+    }
+    else if (s_has_sync_time)
+    {
+        snprintf(text, sizeof(text), "%02d:%02d 更新", s_sync_hour, s_sync_min);
+        set_text_if_changed(s_status_label, text);
+    }
+    else
+    {
+        set_text_if_changed(s_status_label,
+                            s_wifi_connected ? "等待同步\xE2\x80\xA6" : "正在连接网络\xE2\x80\xA6");
+    }
+}
+
+static void apply_theme(clock_theme_t next_theme, bool next_night)
+{
+    const bool sky_changed = (sky_palette_for(next_theme) != sky_palette_for(s_theme)) ||
+                             (next_night != s_night);
+    s_theme = next_theme;
+    s_night = next_night;
+
+    display_pet_set(s_theme, s_night);
+    if (sky_changed && s_face != NULL)
+        lv_obj_invalidate(s_face);
+}
+
+static void on_pet_tap(void)
+{
+    if (s_angry_active)
+    {
+        s_angry_active = false;
+        s_fresh_tap_count = 0;
+        show_notice("云朵开心了", NOTICE_CALM_MS, true);
+        render_status_and_controls();
+    }
+    display_pet_react(false);
 }
 
 static void refresh_btn_cb(lv_event_t *e)
@@ -450,16 +463,12 @@ static void refresh_btn_cb(lv_event_t *e)
     if (res == APP_REFRESH_REQ_STARTED)
     {
         s_fresh_tap_count = 0;
-        display_pet_stop_fail(false);
-        display_pet_stop_angry(false);
-        stop_fresh_hint(false);
-        set_btn_visual(BTN_MODE_SYNC);
-        return;
-    }
-
-    if (res == APP_REFRESH_REQ_IN_PROGRESS)
-    {
-        display_pet_gentle_hop(true);
+        s_angry_active = false;
+        s_data_fail_active = false;
+        clear_notice();
+        s_refreshing = true;
+        apply_theme(evaluate_theme(), s_night);
+        render_status_and_controls();
         return;
     }
 
@@ -475,115 +484,16 @@ static void refresh_btn_cb(lv_event_t *e)
 
         if (s_fresh_tap_count >= FRESH_SPAM_TRIGGER)
         {
-            display_pet_start_angry();
-        }
-        else if (s_fresh_tap_count == 1U)
-        {
-            start_fresh_hint(LV_SYMBOL_OK "  Already Fresh", "Already fresh~", FRESH_HINT_MS);
-            trigger_btn_nudge();
-            display_pet_gentle_hop(false);
+            s_angry_active = true;
+            s_angry_start_ms = now_ms;
+            display_pet_react(true);
+            show_notice("轻点云朵哄哄它", CLOCK_ANGRY_MS, false);
         }
         else
         {
-            start_fresh_hint(LV_SYMBOL_OK "  Still Fresh~", "Still fresh!", FRESH_HINT_MS);
-            trigger_btn_nudge();
-            display_pet_gentle_hop(false);
+            show_notice("已是最新天气", NOTICE_FRESH_MS, true);
         }
-        return;
-    }
-}
-
-/* ==========================================================================
- * 小宠联动回调（处理跨区域告警高亮与恢复）
- * ========================================================================== */
-static void pet_hook_sync_btn(void)
-{
-    app_refresh_status_t status;
-    app_get_refresh_status(&status);
-    sync_btn_state(&status);
-}
-
-static void pet_hook_stop_hint(void) { stop_fresh_hint(false); }
-
-static void pet_hook_fail_ui(app_refresh_err_t err, uint8_t tick)
-{
-    if (err == APP_REFRESH_ERR_NONE)
-    {
-        lv_anim_delete(s_btn_refresh, anim_btn_shake_cb);
-        lv_anim_delete(s_btn_refresh, anim_obj_y_cb);
-        lv_obj_set_pos(s_btn_refresh, BTN_BASE_X, BTN_BASE_Y);
-        lv_anim_delete(s_btn_label, anim_btn_recoil_cb);
-
-        lv_obj_set_style_border_color(s_card_out, lv_color_hex(COL_SKY_BORDER), 0);
-        lv_obj_set_style_bg_color(s_dot_out, lv_color_hex(COL_SKY), 0);
-        lv_obj_set_style_text_color(s_delta_label, lv_color_hex(COL_MUTED), 0);
-
-        apply_wifi_header_visual();
-        update_delta_label();
-        return;
-    }
-
-    const bool phase_alt = (tick & 1U) != 0U;
-
-    if (err == APP_REFRESH_ERR_WIFI_FAIL)
-    {
-        if (tick == 0)
-        {
-            set_text_if_changed(s_city_wifi_label, "NO WIFI  " LV_SYMBOL_CLOSE);
-            lv_obj_set_style_text_color(s_city_wifi_label, lv_color_hex(COL_ERR_WIFI), 0);
-            lv_obj_set_style_text_color(s_delta_label, lv_color_hex(COL_ERR_WIFI_SOFT), 0);
-            set_text_if_changed(s_delta_label, "Check Wi-Fi link");
-        }
-        else
-        {
-            set_text_if_changed(s_city_wifi_label, phase_alt ? ("WUHAN  " LV_SYMBOL_WIFI) : ("NO WIFI  " LV_SYMBOL_CLOSE));
-            lv_obj_set_style_text_color(s_city_wifi_label, lv_color_hex(phase_alt ? COL_ERR_WIFI_DIM : COL_ERR_WIFI), 0);
-        }
-    }
-    else if (err == APP_REFRESH_ERR_DATA_FAIL)
-    {
-        if (tick == 0)
-        {
-            lv_obj_set_style_border_color(s_card_out, lv_color_hex(COL_ERR_DATA), 0);
-            lv_obj_set_style_bg_color(s_dot_out, lv_color_hex(COL_ERR_DATA), 0);
-            lv_obj_set_style_text_color(s_delta_label, lv_color_hex(COL_ERR_DATA_SOFT), 0);
-            set_text_if_changed(s_delta_label, "Server no reply");
-        }
-        else
-        {
-            const uint32_t accent = phase_alt ? COL_ERR_DATA_DIM : COL_ERR_DATA;
-            lv_obj_set_style_border_color(s_card_out, lv_color_hex(accent), 0);
-            lv_obj_set_style_bg_color(s_dot_out, lv_color_hex(accent), 0);
-
-            for (int i = 0; i < 3; i++)
-            {
-                const bool lit = (((uint32_t)i + tick) & 1U) == 0U;
-                lv_obj_set_style_bg_color(s_btn_dots[i], lv_color_hex(lit ? COL_ERR_DATA : COL_ERR_DATA_DIM), 0);
-            }
-        }
-    }
-}
-
-static void pet_hook_angry_ui(bool active)
-{
-    if (active)
-    {
-        lv_obj_set_style_text_color(s_delta_label, lv_color_hex(COL_ANGRY_SOFT), 0);
-        set_text_if_changed(s_delta_label, "Weather is fresh!");
-
-        if (s_btn_mode == BTN_MODE_ANGRY)
-            trigger_btn_shake();
-        else
-            set_btn_visual(BTN_MODE_ANGRY);
-    }
-    else
-    {
-        lv_anim_delete(s_btn_refresh, anim_btn_shake_cb);
-        lv_anim_delete(s_btn_refresh, anim_obj_y_cb);
-        lv_obj_set_pos(s_btn_refresh, BTN_BASE_X, BTN_BASE_Y);
-
-        lv_obj_set_style_text_color(s_delta_label, lv_color_hex(COL_MUTED), 0);
-        update_delta_label();
+        render_status_and_controls();
     }
 }
 
@@ -592,7 +502,7 @@ static void pet_hook_angry_ui(bool active)
  * ========================================================================== */
 void app_display_init(void)
 {
-    if (s_hour_label != NULL)
+    if (s_face != NULL)
         return;
 
     lvgl_display_init();
@@ -604,65 +514,83 @@ void app_display_init(void)
 
 void app_display_poll(const sensor_sample_t *indoor, const app_net_sample_t *outdoor, const struct tm *clock)
 {
-    static const char *const k_months[] = {
-        "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
-    };
-    static const char *const k_days[] = {
-        "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT",
-    };
+    static const char *const k_weekdays[] = {"日", "一", "二", "三", "四", "五", "六"};
 
-    if (s_hour_label == NULL)
+    if (s_face == NULL)
         return;
 
-    char text[48];
+    /* 0. 临时提示、生气与失败状态到期清理 */
+    if (s_notice_text != NULL && lv_tick_elaps(s_notice_start_ms) >= s_notice_dur_ms)
+        clear_notice();
+    if (s_angry_active && lv_tick_elaps(s_angry_start_ms) >= CLOCK_ANGRY_MS)
+        s_angry_active = false;
+    if (s_data_fail_active && lv_tick_elaps(s_data_fail_start_ms) >= FAIL_DATA_WINDOW_MS)
+        s_data_fail_active = false;
+
     app_refresh_status_t refresh_status;
     app_get_refresh_status(&refresh_status);
 
-    /* 1. 顶部 Wi-Fi 状态 */
-    if (refresh_status.wifi_connected != s_wifi_online || refresh_status.wifi_failed != s_wifi_failed)
-    {
-        s_wifi_online = refresh_status.wifi_connected;
-        s_wifi_failed = refresh_status.wifi_failed;
-        apply_wifi_header_visual();
-    }
+    s_wifi_connected = refresh_status.wifi_connected;
+    s_wifi_failed = refresh_status.wifi_failed;
 
-    /* 2. 时钟、秒数、冒号呼吸与日期 */
+    /* 1. 北京时间、日期、秒环与昼夜判断 */
+    bool next_night = s_night;
     if (clock != NULL)
     {
-        const int mon = (clock->tm_mon >= 0 && clock->tm_mon < 12) ? clock->tm_mon : 0;
-        const int wday = (clock->tm_wday >= 0 && clock->tm_wday < 7) ? clock->tm_wday : 0;
-        snprintf(text, sizeof(text), "%s %02d " LV_SYMBOL_BULLET " %s", k_months[mon], clock->tm_mday, k_days[wday]);
-        set_text_if_changed(s_date_label, text);
+        char text[32];
+        s_has_clock = true;
+        s_clock_hour = clock->tm_hour;
+        s_clock_min = clock->tm_min;
+        next_night = (clock->tm_hour < CLOCK_DAY_START || clock->tm_hour >= CLOCK_NIGHT_START);
 
-        snprintf(text, sizeof(text), "%02d", clock->tm_hour);
-        set_text_if_changed(s_hour_label, text);
+        if (clock->tm_mon != s_last_mon || clock->tm_mday != s_last_mday || clock->tm_wday != s_last_wday)
+        {
+            s_last_mon = clock->tm_mon;
+            s_last_mday = clock->tm_mday;
+            s_last_wday = clock->tm_wday;
+            const int mon = clamp_i32(clock->tm_mon, 0, 11) + 1;
+            const int wday = clamp_i32(clock->tm_wday, 0, 6);
+            snprintf(text, sizeof(text), "%d月%d日  周%s", mon, clock->tm_mday, k_weekdays[wday]);
+            set_text_if_changed(s_date_label, text);
+        }
 
-        snprintf(text, sizeof(text), "%02d", clock->tm_min);
-        set_text_if_changed(s_min_label, text);
+        if (clock->tm_hour != s_last_hour)
+        {
+            s_last_hour = clock->tm_hour;
+            snprintf(text, sizeof(text), "%02d", clock->tm_hour);
+            set_text_if_changed(s_hour_label, text);
+        }
+
+        if (clock->tm_min != s_last_min)
+        {
+            s_last_min = clock->tm_min;
+            snprintf(text, sizeof(text), "%02d", clock->tm_min);
+            set_text_if_changed(s_min_label, text);
+        }
 
         if (clock->tm_sec != s_last_sec)
         {
             s_last_sec = clock->tm_sec;
-            snprintf(text, sizeof(text), ":%02d", clock->tm_sec);
+            snprintf(text, sizeof(text), "%02d", clock->tm_sec);
             set_text_if_changed(s_sec_label, text);
-            lv_obj_set_style_text_color(s_colon_label, lv_color_hex((clock->tm_sec & 1) ? COL_MUTED : COL_YELLOW), 0);
+            lv_arc_set_value(s_sec_arc, clamp_i32(clock->tm_sec, 0, 60));
         }
     }
 
-    /* 3. 室内 DHT20 读数 */
+    /* 2. 室内 DHT20 读数 */
     if (sensor_sample_valid(indoor))
     {
         const int32_t new_t = indoor->temp_c_x10;
         const int32_t new_h = (int32_t)indoor->humi_rh_x10;
 
-        if (!s_has_indoor_val)
+        if (!s_has_indoor)
         {
-            s_has_indoor_val = true;
+            s_has_indoor = true;
             s_cur_in_temp_x10 = new_t;
             s_cur_in_humi_x10 = new_h;
             anim_in_temp_cb(s_indoor_temp_label, new_t);
             anim_in_humi_cb(s_indoor_humi_label, new_h);
-            lv_bar_set_value(s_indoor_bar, clamp_i32(new_h, BAR_HUMI_MIN_X10, BAR_HUMI_MAX_X10), LV_ANIM_ON);
+            lv_bar_set_value(s_indoor_bar, clamp_i32(new_h, BAR_HUMI_MIN_X10, BAR_HUMI_MAX_X10), LV_ANIM_OFF);
         }
         else if (new_t != s_cur_in_temp_x10 || new_h != s_cur_in_humi_x10)
         {
@@ -674,20 +602,39 @@ void app_display_poll(const sensor_sample_t *indoor, const app_net_sample_t *out
         }
     }
 
-    /* 4. 室外网络天气读数 */
+    /* 3. 室外网络天气读数与最近同步时间 */
     if (outdoor != NULL)
     {
         const int32_t new_t = (int32_t)outdoor->temp_c;
         const int32_t new_h = (int32_t)outdoor->humi_rh;
 
-        if (!s_has_outdoor_val)
+        if (outdoor->utc > 0 && outdoor->utc != s_last_sync_utc)
         {
-            s_has_outdoor_val = true;
+            s_last_sync_utc = outdoor->utc;
+            time_t bj = outdoor->utc + 8 * 3600;
+            struct tm sync_tm;
+            if (gmtime_r(&bj, &sync_tm) != NULL)
+            {
+                s_sync_hour = sync_tm.tm_hour;
+                s_sync_min = sync_tm.tm_min;
+                s_has_sync_time = true;
+            }
+        }
+        else if (!s_has_sync_time && s_has_clock)
+        {
+            s_sync_hour = s_clock_hour;
+            s_sync_min = s_clock_min;
+            s_has_sync_time = true;
+        }
+
+        if (!s_has_outdoor)
+        {
+            s_has_outdoor = true;
             s_cur_out_temp = new_t;
             s_cur_out_humi = new_h;
             anim_out_temp_cb(s_outdoor_temp_label, new_t);
             anim_out_humi_cb(s_outdoor_humi_label, new_h);
-            lv_bar_set_value(s_outdoor_bar, clamp_i32(new_h * 10, BAR_HUMI_MIN_X10, BAR_HUMI_MAX_X10), LV_ANIM_ON);
+            lv_bar_set_value(s_outdoor_bar, clamp_i32(new_h * 10, BAR_HUMI_MIN_X10, BAR_HUMI_MAX_X10), LV_ANIM_OFF);
         }
         else if (new_t != s_cur_out_temp || new_h != s_cur_out_humi)
         {
@@ -699,208 +646,246 @@ void app_display_poll(const sensor_sample_t *indoor, const app_net_sample_t *out
         }
     }
 
-    /* 5. 刷新事件消费与小宠情绪联动 */
+    /* 4. 刷新状态与结果消费 */
     const bool refreshing = refresh_status.in_progress;
-    if (refreshing && !s_was_refreshing)
+    if (refreshing && !s_refreshing)
+    {
         s_fresh_tap_count = 0;
-    s_was_refreshing = refreshing;
+        s_angry_active = false;
+        s_data_fail_active = false;
+        clear_notice();
+    }
+    s_refreshing = refreshing;
 
-    bool fail_just_started = false;
     if (!refreshing && refresh_status.event_seq != s_seen_refresh_seq)
     {
         s_seen_refresh_seq = refresh_status.event_seq;
         s_fresh_tap_count = 0;
+        s_angry_active = false;
 
-        if (refresh_status.last_err == APP_REFRESH_ERR_WIFI_FAIL || refresh_status.last_err == APP_REFRESH_ERR_DATA_FAIL)
+        if (refresh_status.last_err == APP_REFRESH_ERR_NONE)
         {
-            display_pet_start_fail(refresh_status.last_err);
-            fail_just_started = true;
+            s_data_fail_active = false;
+            if (outdoor != NULL && outdoor->utc > 0)
+            {
+                s_last_sync_utc = outdoor->utc;
+                time_t bj = outdoor->utc + 8 * 3600;
+                struct tm sync_tm;
+                if (gmtime_r(&bj, &sync_tm) != NULL)
+                {
+                    s_sync_hour = sync_tm.tm_hour;
+                    s_sync_min = sync_tm.tm_min;
+                    s_has_sync_time = true;
+                }
+            }
+            else if (s_has_clock)
+            {
+                s_sync_hour = s_clock_hour;
+                s_sync_min = s_clock_min;
+                s_has_sync_time = true;
+            }
+            show_notice("天气已更新", NOTICE_SYNCED_MS, true);
         }
-        else
+        else if (refresh_status.last_err == APP_REFRESH_ERR_WIFI_FAIL)
         {
-            display_pet_stop_fail(false);
-            display_pet_stop_angry(false);
-            start_fresh_hint(LV_SYMBOL_OK "  Up to date", refresh_status.last_manual ? "All updated!" : NULL, SYNCED_HINT_MS);
+            s_data_fail_active = false;
+            show_notice("网络连接失败", NOTICE_WIFI_FAIL_MS, false);
+        }
+        else if (refresh_status.last_err == APP_REFRESH_ERR_DATA_FAIL)
+        {
+            s_data_fail_active = true;
+            s_data_fail_start_ms = lv_tick_get();
+            show_notice("天气获取失败", FAIL_DATA_WINDOW_MS, false);
         }
     }
 
-    display_pet_poll(indoor, outdoor, refreshing, fail_just_started);
-
-    /* 6. 室内外温差摘要与底部按钮多态联动 */
-    if (display_pet_fail_state() == APP_REFRESH_ERR_NONE && !display_pet_is_angry())
-        update_delta_label();
-
-    sync_btn_state(&refresh_status);
+    /* 5. 天空主题、云朵表情、温差与底栏状态同步 */
+    apply_theme(evaluate_theme(), next_night);
+    update_delta_label();
+    render_status_and_controls();
 
     lv_timer_handler();
 }
 
+static lv_obj_t *make_humidity_bar(lv_obj_t *parent, int32_t x, int32_t y)
+{
+    lv_obj_t *bar = lv_bar_create(parent);
+    lv_obj_remove_style_all(bar);
+    lv_obj_set_clickable(bar, false);
+    lv_obj_set_pos(bar, x, y);
+    lv_obj_set_size(bar, 74, 4);
+    lv_bar_set_range(bar, BAR_HUMI_MIN_X10, BAR_HUMI_MAX_X10);
+    lv_bar_set_value(bar, BAR_HUMI_MIN_X10, LV_ANIM_OFF);
+
+    lv_obj_set_style_bg_color(bar, lv_color_hex(CLOCK_TEXT), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(bar, 56, LV_PART_MAIN);
+    lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+
+    lv_obj_set_style_bg_color(bar, lv_color_hex(CLOCK_TRACK_START), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_color(bar, lv_color_hex(CLOCK_TRACK_END), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_grad_dir(bar, LV_GRAD_DIR_HOR, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(bar, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+    lv_obj_set_style_anim_duration(bar, 550, LV_PART_MAIN);
+    return bar;
+}
+
 void ui_init(void)
 {
-    if (s_hint_timer != NULL)
-    {
-        lv_timer_delete(s_hint_timer);
-        s_hint_timer = NULL;
-    }
     lv_anim_delete_all();
 
-    s_has_indoor_val = false;
-    s_has_outdoor_val = false;
-    s_wifi_online = false;
+    s_face = NULL;
+    s_theme = CLOCK_WAIT;
+    s_night = false;
+
+    s_has_clock = false;
+    s_last_hour = -1;
+    s_last_min = -1;
+    s_last_sec = -1;
+    s_last_mon = -1;
+    s_last_mday = -1;
+    s_last_wday = -1;
+    s_clock_hour = 0;
+    s_clock_min = 0;
+
+    s_has_indoor = false;
+    s_cur_in_temp_x10 = 0;
+    s_cur_in_humi_x10 = 0;
+    s_disp_in_temp_x10 = 0;
+    s_disp_in_humi_x10 = 0;
+
+    s_has_outdoor = false;
+    s_cur_out_temp = 0;
+    s_cur_out_humi = 0;
+    s_disp_out_temp = 0;
+    s_disp_out_humi = 0;
+
+    s_has_sync_time = false;
+    s_last_sync_utc = 0;
+    s_sync_hour = 0;
+    s_sync_min = 0;
+
+    s_wifi_connected = false;
     s_wifi_failed = false;
-    s_was_refreshing = false;
+    s_wifi_icon_offline = false;
+    s_refreshing = false;
+    s_spinning = false;
+    s_refresh_icon_kind = REFRESH_ICON_RELOAD;
     s_seen_refresh_seq = 0;
-    s_btn_mode = BTN_MODE_UNINIT;
-    s_hint_btn_active = false;
-    s_synced_btn_text = NULL;
+
+    clear_notice();
+    s_angry_active = false;
+    s_angry_start_ms = 0;
     s_fresh_tap_count = 0;
     s_last_fresh_tap_ms = 0;
-    s_last_sec = -1;
-
-    const lv_font_t *f12 = &lv_font_montserrat_12;
-    const lv_font_t *f14 = &lv_font_montserrat_14;
-    const lv_font_t *f24 = &lv_font_montserrat_24;
-    const lv_font_t *f26 = &lv_font_montserrat_26;
+    s_data_fail_active = false;
+    s_data_fail_start_ms = 0;
 
     lv_obj_t *screen = lv_screen_active();
     lv_obj_clean(screen);
     lv_obj_remove_style_all(screen);
-    lv_obj_set_style_bg_color(screen, lv_color_hex(COL_BG), 0);
-    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
     lv_obj_set_scrollable(screen, false);
 
-    lv_obj_t *root = make_clean_obj(screen, 0, 0, 240, 320);
-    lv_obj_center(root);
-    lv_obj_set_style_bg_color(root, lv_color_hex(COL_BG), 0);
-    lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
+    /* 240 × 320 表盘底画：天空、云层、星点、山脊湖面、半透明读数板与刷新键玻璃底 */
+    s_face = make_clean_obj(screen, 0, 0, FACE_W, FACE_H);
+    lv_obj_center(s_face);
+    lv_obj_add_event_cb(s_face, face_draw_cb, LV_EVENT_DRAW_MAIN, NULL);
 
-    /* 1. 顶部状态栏 */
-    s_date_label = make_label(root, "-- -- " LV_SYMBOL_BULLET " ---", 12, 7, 114, f12, COL_MUTED, LV_TEXT_ALIGN_LEFT);
-    s_city_wifi_label = make_label(root, "WUHAN  " LV_SYMBOL_WIFI, 126, 7, 102, f12, COL_MUTED, LV_TEXT_ALIGN_RIGHT);
+    /* 1. 顶部信息栏：左侧定位与城市，右侧日期与 Wi-Fi 状态（margin: 12 16, height: 18） */
+    lv_obj_t *loc_icon = make_icon(s_face, &clock_icon_location, CLOCK_TEXT);
+    lv_obj_set_pos(loc_icon, 16, 15);
+    make_label(s_face, CLOCK_CITY, 32, 13, 0, &clock_font_ui, CLOCK_TEXT, LV_TEXT_ALIGN_LEFT);
 
-    /* 2. 主舞台卡片：左侧灵宠与情绪气泡（display_pet） + 右侧大时钟 */
-    lv_obj_t *stage = make_clean_obj(root, 10, 28, 220, 120);
-    lv_obj_set_style_bg_color(stage, lv_color_hex(COL_STAGE), 0);
-    lv_obj_set_style_bg_opa(stage, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(stage, 14, 0);
-    lv_obj_set_style_border_color(stage, lv_color_hex(COL_STAGE_BORDER), 0);
-    lv_obj_set_style_border_width(stage, 2, 0);
+    s_wifi_icon = make_icon(s_face, &clock_icon_wifi, CLOCK_TEXT);
+    lv_obj_set_pos(s_wifi_icon, 209, 14);
+    s_date_label = make_label(s_face, "等待校时", 64, 13, 137, &clock_font_ui, CLOCK_TEXT, LV_TEXT_ALIGN_RIGHT);
 
-    const display_pet_hooks_t pet_hooks = {
-        .on_sync_btn = pet_hook_sync_btn,
-        .on_stop_hint = pet_hook_stop_hint,
-        .on_fail_ui = pet_hook_fail_ui,
-        .on_angry_ui = pet_hook_angry_ui,
-    };
-    display_pet_init(stage, &pet_hooks);
+    /* 2. 主时钟行：HH : MM + 圆形秒环（水平总宽 70 + 18 + 70 + 8 + 28 = 194，左右各留 23 px） */
+    s_hour_label = make_label(s_face, "--", 23, 35, 70, &clock_font_time, CLOCK_TEXT, LV_TEXT_ALIGN_CENTER);
 
-    s_hour_label = make_label(stage, "--", 92, 43, 38, f26, COL_TEXT, LV_TEXT_ALIGN_RIGHT);
-    s_colon_label = make_label(stage, ":", 130, 41, 8, f26, COL_YELLOW, LV_TEXT_ALIGN_CENTER);
-    s_min_label = make_label(stage, "--", 138, 43, 38, f26, COL_TEXT, LV_TEXT_ALIGN_LEFT);
-    s_sec_label = make_label(stage, ":--", 177, 55, 32, f12, COL_MUTED, LV_TEXT_ALIGN_LEFT);
-    s_delta_label = make_label(stage, "Auto sync " LV_SYMBOL_BULLET " 60s", 94, 83, 116, f12, COL_MUTED, LV_TEXT_ALIGN_LEFT);
+    lv_obj_t *colon_top = make_clean_obj(s_face, 99, 49, 7, 7);
+    lv_obj_set_style_bg_color(colon_top, lv_color_hex(CLOCK_TEXT), 0);
+    lv_obj_set_style_bg_opa(colon_top, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(colon_top, LV_RADIUS_CIRCLE, 0);
 
-    /* 3. 双悬浮栖息温湿度卡片 */
-    lv_obj_t *card_in = make_clean_obj(root, 10, 156, 106, 100);
-    lv_obj_set_style_bg_color(card_in, lv_color_hex(COL_STAGE), 0);
-    lv_obj_set_style_bg_opa(card_in, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(card_in, 12, 0);
-    lv_obj_set_style_border_color(card_in, lv_color_hex(COL_MINT_BORDER), 0);
-    lv_obj_set_style_border_width(card_in, 2, 0);
+    lv_obj_t *colon_bot = make_clean_obj(s_face, 99, 69, 7, 7);
+    lv_obj_set_style_bg_color(colon_bot, lv_color_hex(CLOCK_TEXT), 0);
+    lv_obj_set_style_bg_opa(colon_bot, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(colon_bot, LV_RADIUS_CIRCLE, 0);
 
-    lv_obj_t *dot_in = make_clean_obj(card_in, 9, 11, 6, 6);
-    lv_obj_set_style_bg_color(dot_in, lv_color_hex(COL_MINT), 0);
-    lv_obj_set_style_bg_opa(dot_in, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(dot_in, LV_RADIUS_CIRCLE, 0);
-    make_label(card_in, "INDOOR", 19, 7, 76, f12, COL_MINT, LV_TEXT_ALIGN_LEFT);
+    s_min_label = make_label(s_face, "--", 111, 35, 70, &clock_font_time, CLOCK_TEXT, LV_TEXT_ALIGN_CENTER);
 
-    s_indoor_temp_label = make_label(card_in, "--.-", 9, 27, 0, f24, COL_TEXT, LV_TEXT_ALIGN_LEFT);
-    s_indoor_unit_label = make_label(card_in,
-                                     "\xC2\xB0"
-                                     "C",
-                                     0, 0, 0, f12, COL_MUTED, LV_TEXT_ALIGN_LEFT);
-    lv_obj_update_layout(s_indoor_temp_label);
-    lv_obj_align_to(s_indoor_unit_label, s_indoor_temp_label, LV_ALIGN_OUT_RIGHT_BOTTOM, 2, -4);
+    s_sec_arc = lv_arc_create(s_face);
+    lv_obj_remove_style_all(s_sec_arc);
+    lv_obj_set_clickable(s_sec_arc, false);
+    lv_obj_set_scrollable(s_sec_arc, false);
+    lv_obj_set_pos(s_sec_arc, 189, 57);
+    lv_obj_set_size(s_sec_arc, 28, 28);
+    lv_arc_set_bg_angles(s_sec_arc, 0, 360);
+    lv_arc_set_rotation(s_sec_arc, 270);
+    lv_arc_set_range(s_sec_arc, 0, 60);
+    lv_arc_set_value(s_sec_arc, 0);
+    lv_obj_set_style_arc_color(s_sec_arc, lv_color_hex(CLOCK_TEXT), LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(s_sec_arc, LV_OPA_30, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(s_sec_arc, 2, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(s_sec_arc, lv_color_hex(CLOCK_TEXT), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_opa(s_sec_arc, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(s_sec_arc, 2, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(s_sec_arc, true, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(s_sec_arc, LV_OPA_TRANSP, LV_PART_KNOB);
 
-    s_indoor_humi_label = make_label(card_in, LV_SYMBOL_TINT " --.-%", 9, 59, 88, f14, COL_MINT_SOFT, LV_TEXT_ALIGN_LEFT);
+    s_sec_label = make_label(s_sec_arc, "--", 0, 0, 0, &clock_font_seconds, CLOCK_TEXT, LV_TEXT_ALIGN_CENTER);
+    lv_obj_center(s_sec_label);
 
-    s_indoor_bar = lv_bar_create(card_in);
-    lv_obj_remove_style_all(s_indoor_bar);
-    lv_obj_set_pos(s_indoor_bar, 9, 82);
-    lv_obj_set_size(s_indoor_bar, 84, 6);
-    lv_bar_set_range(s_indoor_bar, BAR_HUMI_MIN_X10, BAR_HUMI_MAX_X10);
-    lv_bar_set_value(s_indoor_bar, BAR_HUMI_MIN_X10, LV_ANIM_OFF);
-    lv_obj_set_style_bg_color(s_indoor_bar, lv_color_hex(COL_BAR_TRACK), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(s_indoor_bar, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_radius(s_indoor_bar, 3, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(s_indoor_bar, lv_color_hex(COL_MINT), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_opa(s_indoor_bar, LV_OPA_COVER, LV_PART_INDICATOR);
-    lv_obj_set_style_radius(s_indoor_bar, 3, LV_PART_INDICATOR);
-    lv_obj_set_style_anim_duration(s_indoor_bar, 550, LV_PART_MAIN);
+    /* 3. 中部云朵灵宠（67, 93, 106 × 67，可点击互动） */
+    display_pet_init(s_face, on_pet_tap);
 
-    s_card_out = make_clean_obj(root, 124, 156, 106, 100);
-    lv_obj_set_style_bg_color(s_card_out, lv_color_hex(COL_STAGE), 0);
-    lv_obj_set_style_bg_opa(s_card_out, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(s_card_out, 12, 0);
-    lv_obj_set_style_border_color(s_card_out, lv_color_hex(COL_SKY_BORDER), 0);
-    lv_obj_set_style_border_width(s_card_out, 2, 0);
+    /* 4. 室内 / 室外半透明读数板（底板与中线由 sky_art 绘制于 x=11..229, y=162..257） */
+    lv_obj_t *in_title = make_centered_row(s_face, 11, 109, 171, 16, 4);
+    make_icon(in_title, &clock_icon_home, CLOCK_TEXT);
+    make_label(in_title, "室内", 0, 0, 0, &clock_font_ui, CLOCK_TEXT, LV_TEXT_ALIGN_LEFT);
 
-    s_dot_out = make_clean_obj(s_card_out, 9, 11, 6, 6);
-    lv_obj_set_style_bg_color(s_dot_out, lv_color_hex(COL_SKY), 0);
-    lv_obj_set_style_bg_opa(s_dot_out, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(s_dot_out, LV_RADIUS_CIRCLE, 0);
-    make_label(s_card_out, "OUTDOOR", 19, 7, 76, f12, COL_SKY, LV_TEXT_ALIGN_LEFT);
+    s_indoor_temp_label = make_label(s_face, "--.-\xC2\xB0", 11, 190, 109, &clock_font_temp, CLOCK_TEXT, LV_TEXT_ALIGN_CENTER);
 
-    s_outdoor_temp_label = make_label(s_card_out, "--", 9, 27, 0, f24, COL_TEXT, LV_TEXT_ALIGN_LEFT);
-    s_outdoor_unit_label = make_label(s_card_out,
-                                      "\xC2\xB0"
-                                      "C",
-                                      0, 0, 0, f12, COL_MUTED, LV_TEXT_ALIGN_LEFT);
-    lv_obj_update_layout(s_outdoor_temp_label);
-    lv_obj_align_to(s_outdoor_unit_label, s_outdoor_temp_label, LV_ALIGN_OUT_RIGHT_BOTTOM, 2, -4);
+    lv_obj_t *in_humi_row = make_centered_row(s_face, 11, 109, 223, 16, 3);
+    make_icon(in_humi_row, &clock_icon_drop, CLOCK_DROP);
+    s_indoor_humi_label = make_label(in_humi_row, "--.-%", 0, 0, 0, &clock_font_ui, CLOCK_TEXT, LV_TEXT_ALIGN_LEFT);
 
-    s_outdoor_humi_label = make_label(s_card_out, LV_SYMBOL_TINT " --%", 9, 59, 88, f14, COL_SKY_SOFT, LV_TEXT_ALIGN_LEFT);
+    s_indoor_bar = make_humidity_bar(s_face, 28, 245);
 
-    s_outdoor_bar = lv_bar_create(s_card_out);
-    lv_obj_remove_style_all(s_outdoor_bar);
-    lv_obj_set_pos(s_outdoor_bar, 9, 82);
-    lv_obj_set_size(s_outdoor_bar, 84, 6);
-    lv_bar_set_range(s_outdoor_bar, BAR_HUMI_MIN_X10, BAR_HUMI_MAX_X10);
-    lv_bar_set_value(s_outdoor_bar, BAR_HUMI_MIN_X10, LV_ANIM_OFF);
-    lv_obj_set_style_bg_color(s_outdoor_bar, lv_color_hex(COL_BAR_TRACK), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(s_outdoor_bar, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_radius(s_outdoor_bar, 3, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(s_outdoor_bar, lv_color_hex(COL_SKY), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_opa(s_outdoor_bar, LV_OPA_COVER, LV_PART_INDICATOR);
-    lv_obj_set_style_radius(s_outdoor_bar, 3, LV_PART_INDICATOR);
-    lv_obj_set_style_anim_duration(s_outdoor_bar, 550, LV_PART_MAIN);
+    lv_obj_t *out_title = make_centered_row(s_face, 120, 109, 171, 16, 4);
+    make_icon(out_title, &clock_icon_leaf, CLOCK_TEXT);
+    make_label(out_title, "室外", 0, 0, 0, &clock_font_ui, CLOCK_TEXT, LV_TEXT_ALIGN_LEFT);
 
-    /* 4. 底部奶油黄胶囊刷新按钮 */
-    s_btn_refresh = lv_button_create(root);
-    lv_obj_remove_style_all(s_btn_refresh);
-    lv_obj_set_pos(s_btn_refresh, BTN_BASE_X, BTN_BASE_Y);
-    lv_obj_set_size(s_btn_refresh, 220, 46);
-    lv_obj_set_style_radius(s_btn_refresh, 23, 0);
-    lv_obj_set_style_bg_opa(s_btn_refresh, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(s_btn_refresh, lv_color_hex(COL_YELLOW_PRESS), LV_STATE_PRESSED);
-    lv_obj_set_style_translate_y(s_btn_refresh, 2, LV_STATE_PRESSED);
-    lv_obj_set_style_border_width(s_btn_refresh, 1, LV_STATE_PRESSED);
-    lv_obj_set_scrollable(s_btn_refresh, false);
-    lv_obj_add_event_cb(s_btn_refresh, refresh_btn_cb, LV_EVENT_CLICKED, NULL);
+    s_outdoor_temp_label = make_label(s_face, "--\xC2\xB0", 120, 190, 109, &clock_font_temp, CLOCK_TEXT, LV_TEXT_ALIGN_CENTER);
 
-    static const uint32_t k_dot_colors[3] = {COL_YELLOW, COL_MINT, COL_SKY};
-    for (int i = 0; i < 3; i++)
-    {
-        s_btn_dots[i] = make_clean_obj(s_btn_refresh, 26 + i * 10, DOT_BASE_Y, 6, 6);
-        lv_obj_set_style_bg_color(s_btn_dots[i], lv_color_hex(k_dot_colors[i]), 0);
-        lv_obj_set_style_bg_opa(s_btn_dots[i], LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(s_btn_dots[i], LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_hidden(s_btn_dots[i], true);
-    }
+    lv_obj_t *out_humi_row = make_centered_row(s_face, 120, 109, 223, 16, 3);
+    make_icon(out_humi_row, &clock_icon_drop, CLOCK_DROP);
+    s_outdoor_humi_label = make_label(out_humi_row, "--%", 0, 0, 0, &clock_font_ui, CLOCK_TEXT, LV_TEXT_ALIGN_LEFT);
 
-    s_btn_label = lv_label_create(s_btn_refresh);
-    lv_obj_set_clickable(s_btn_label, false);
-    lv_obj_set_style_text_font(s_btn_label, f14, 0);
+    s_outdoor_bar = make_humidity_bar(s_face, 138, 245);
 
-    set_btn_visual(BTN_MODE_IDLE);
+    /* 5. 底部温差、同步状态与玻璃圆形刷新键（圆心 204, 288，半径 22） */
+    s_delta_label = make_label(s_face, "正在测量\xE2\x80\xA6", 19, 271, 157, &clock_font_ui, CLOCK_TEXT, LV_TEXT_ALIGN_LEFT);
+    s_status_label = make_label(s_face, "正在连接网络\xE2\x80\xA6", 19, 289, 157, &clock_font_ui, CLOCK_SUBTEXT, LV_TEXT_ALIGN_LEFT);
+
+    s_refresh_btn = lv_button_create(s_face);
+    lv_obj_remove_style_all(s_refresh_btn);
+    lv_obj_set_pos(s_refresh_btn, 182, 266);
+    lv_obj_set_size(s_refresh_btn, 44, 44);
+    lv_obj_set_ext_click_area(s_refresh_btn, 6);
+    lv_obj_set_scrollable(s_refresh_btn, false);
+    lv_obj_set_style_radius(s_refresh_btn, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(s_refresh_btn, LV_OPA_TRANSP, LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_color(s_refresh_btn, lv_color_hex(CLOCK_TEXT), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(s_refresh_btn, 38, LV_STATE_PRESSED);
+    lv_obj_add_event_cb(s_refresh_btn, refresh_btn_cb, LV_EVENT_CLICKED, NULL);
+
+    s_refresh_icon = make_icon(s_refresh_btn, &clock_icon_refresh, CLOCK_TEXT);
+    lv_obj_center(s_refresh_icon);
+    lv_image_set_pivot(s_refresh_icon, 10, 10);
+
+    apply_theme(CLOCK_WAIT, false);
+    update_delta_label();
+    render_status_and_controls();
 }
